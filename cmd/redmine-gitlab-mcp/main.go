@@ -317,5 +317,17 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.ProjectJobTrace(ctx, project, ref, id, offset, view, refresh)
 	}))
-	return append(t, pipelineTools(s)...)
+	t = append(t, pipelineTools(s)...)
+	download := tool("download_job_artifact", "Save a GitLab job artifact locally when enabled by the operator. Get user confirmation before calling.", []string{"jobId"}, map[string]any{
+		"project":      sField("GitLab project ID, path or alias"),
+		"jobId":        nField(1, "CI job ID"),
+		"artifactPath": sField("Relative file path inside the archive. Omit to download the ZIP."),
+	}, func(ctx context.Context, a map[string]any) (any, error) {
+		project, _ := stringField("project", a, false)
+		id, _ := positive("jobId", a, 0, true)
+		path, _ := stringField("artifactPath", a, false)
+		return s.DownloadArtifact(ctx, project, id, path)
+	})
+	download.Timeout = s.API.Cfg.ArtifactDownloads.Timeout()
+	return append(t, download)
 }

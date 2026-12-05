@@ -24,12 +24,13 @@ import (
 )
 
 type Config struct {
-	RedmineURL     string            `json:"redmineUrl"`
-	RedmineAPIKey  string            `json:"redmineApiKey"`
-	GitlabURL      string            `json:"gitlabUrl"`
-	GitlabToken    string            `json:"gitlabToken"`
-	GitlabProject  string            `json:"gitlabProject"`
-	GitlabProjects map[string]string `json:"gitlabProjects,omitempty"`
+	RedmineURL        string            `json:"redmineUrl"`
+	RedmineAPIKey     string            `json:"redmineApiKey"`
+	GitlabURL         string            `json:"gitlabUrl"`
+	GitlabToken       string            `json:"gitlabToken"`
+	GitlabProject     string            `json:"gitlabProject"`
+	GitlabProjects    map[string]string `json:"gitlabProjects,omitempty"`
+	ArtifactDownloads ArtifactConfig    `json:"artifactDownloads,omitempty"`
 }
 
 func LoadConfig(filename string) (Config, error) {
@@ -40,6 +41,9 @@ func LoadConfig(filename string) (Config, error) {
 	b = bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf})
 	var c Config
 	if e = json.Unmarshal(b, &c); e != nil {
+		return c, e
+	}
+	if e = c.ArtifactDownloads.Validate(); e != nil {
 		return c, e
 	}
 	if strings.TrimSpace(c.RedmineURL) == "" || c.RedmineAPIKey == "" || strings.TrimSpace(c.GitlabURL) == "" || c.GitlabToken == "" || strings.TrimSpace(c.GitlabProject) == "" {

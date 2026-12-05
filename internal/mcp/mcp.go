@@ -16,6 +16,7 @@ import (
 type Tool struct {
 	Name, Description string
 	Schema            map[string]any
+	Timeout           time.Duration
 	Handler           func(context.Context, map[string]any) (any, error)
 }
 type Server struct {
@@ -205,7 +206,11 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 				if e := validateArguments(t.Schema, args); e != nil {
 					return nil, errReply(-32602, e.Error())
 				}
-				callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+				timeout := t.Timeout
+				if timeout <= 0 {
+					timeout = 120 * time.Second
+				}
+				callCtx, cancel := context.WithTimeout(ctx, timeout)
 				result, e := t.Handler(callCtx, args)
 				cancel()
 				if e != nil {
