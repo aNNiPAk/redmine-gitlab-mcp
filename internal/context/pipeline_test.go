@@ -91,7 +91,7 @@ func TestProjectPipelineQueries(t *testing.T) {
 				t.Error("unexpected ref:", ref)
 			}
 			w.Header().Set("X-Next-Page", "2")
-			fmt.Fprintf(w, `[{"id":18,"ref":%q,"status":"failed"},{"id":17}]`, ref)
+			fmt.Fprintf(w, `[{"id":18,"ref":%q,"status":"failed"},null,{"id":17}]`, ref)
 		case "/api/v4/projects/42/pipelines/18":
 			fmt.Fprint(w, `{"id":18,"ref":"develop","status":"failed"}`)
 		case "/api/v4/projects/42/pipelines/18/jobs":
@@ -100,7 +100,7 @@ func TestProjectPipelineQueries(t *testing.T) {
 				return
 			}
 			w.Header().Set("X-Next-Page", "2")
-			fmt.Fprint(w, `[{"id":22,"name":"build","status":"failed","artifacts_file":{"filename":"build.zip","size":50}}]`)
+			fmt.Fprint(w, `[{"id":22,"name":"build","status":"failed","artifacts_file":{"filename":"build.zip","size":50}},null]`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -122,7 +122,7 @@ func TestProjectPipelineQueries(t *testing.T) {
 		}
 	}
 	data, err := s.Pipeline(ctx, "", 18, 1, 50, false)
-	if err != nil || api.Map(data)["nextJobsPage"] != 2 || api.Map(data)["jobsComplete"] != false {
+	if err != nil || api.Map(data)["nextJobsPage"] != 2 || api.Map(data)["jobsComplete"] != false || api.Map(data)["incompleteReason"] != "invalid_job_list" {
 		t.Fatalf("pipeline jobs: %v, %v", data, err)
 	}
 	data, err = s.Pipeline(ctx, "", 18, 2, 50, false)

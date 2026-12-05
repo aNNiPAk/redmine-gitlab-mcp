@@ -35,7 +35,7 @@ func (s *Service) ListPipelines(ctx context.Context, project, ref, refType, stat
 		return nil, err
 	}
 	items := make([]any, 0, len(pipelines.Items))
-	var incomplete bool
+	incomplete := pipelines.InvalidItems > 0
 	for _, row := range pipelines.Items {
 		tag, tagKnown := row["tag"].(bool)
 		if intFrom(row["id"]) <= 0 || api.Str(row["ref"]) == "" || api.Str(row["status"]) == "" ||
@@ -84,6 +84,8 @@ func (s *Service) Pipeline(ctx context.Context, project string, pipelineID, page
 	reason := ""
 	if failure != nil {
 		reason = "api_error"
+	} else if p.InvalidItems > 0 {
+		reason = "invalid_job_list"
 	}
 	for _, row := range p.Items {
 		if intFrom(row["id"]) <= 0 || api.Str(row["name"]) == "" || api.Str(row["status"]) == "" {

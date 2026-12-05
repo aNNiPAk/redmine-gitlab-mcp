@@ -66,6 +66,9 @@ func (s *Service) FindRelated(ctx context.Context, issueID int, project string, 
 				errors = append(errors, errMap("mr_search", e))
 				break
 			}
+			if p.InvalidItems > 0 {
+				errors = append(errors, errMap("mr_search", fmt.Errorf("GitLab returned invalid search entries")))
+			}
 			for _, mr := range p.Items {
 				evidence := issueStrength(api.Str(mr["title"])+"\n"+api.Str(mr["description"]), issueID)
 				iid := intFrom(mr["iid"])

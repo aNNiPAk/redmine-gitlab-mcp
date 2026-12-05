@@ -93,6 +93,8 @@ func (s *Service) MergeRequest(ctx context.Context, reference, mode string, disc
 	switch {
 	case len(errors) > 0:
 		reason = "api_error"
+	case discussions.InvalidItems > 0 || commits.InvalidItems > 0 || pipeline.InvalidItems > 0:
+		reason = "invalid_api_entries"
 	case api.Bool(changes["overflow"]):
 		reason = "server_truncated"
 	case discussions.Next != 0 || commits.Next != 0 || discussionPage > 1 || commitsPage > 1:
@@ -136,8 +138,11 @@ func (s *Service) allDiscussions(ctx context.Context, base, project string, iid 
 		}
 		all = append(all, result.Items...)
 		s.Notes.Remember(project, iid, result.Items)
+		if result.InvalidItems > 0 {
+			errors = append(errors, errMap("discussions", fmt.Errorf("GitLab returned invalid discussion entries")))
+		}
 		if result.Next == 0 {
-			return all, true, errors
+			return all, len(errors) == 0, errors
 		}
 		page = result.Next
 	}
@@ -313,17 +318,23 @@ func (s *Service) Discussion(ctx context.Context, reference string, refresh bool
 		}
 		scanned += len(p.Items)
 		s.Notes.Remember(project, iid, p.Items)
+		if p.InvalidItems > 0 {
+			errors = append(errors, errMap("discussions", fmt.Errorf("GitLab returned invalid discussion entries")))
+		}
 		for _, d := range p.Items {
 			if refs.NoteIn(d, parsed.NoteID) {
 				return map[string]any{"reference": parsed.Reference, "project": project, "iid": iid, "noteId": parsed.NoteID, "discussionId": d["id"], "found": true, "partial": false, "errors": []api.Failure{}, "lookup": "scan", "scannedDiscussions": scanned, "discussion": s.ViewDiscussion(d)}, nil
 			}
 		}
 		if p.Next == 0 {
+			if len(errors) > 0 {
+				break
+			}
 			return nil, fmt.Errorf("комментарий note_%d не найден в MR %s (просмотрено %d обсуждений)", parsed.NoteID, short, scanned)
 		}
 		page = p.Next
 	}
-	result := map[string]any{"reference": parsed.Reference, "project": project, "iid": iid, "noteId": parsed.NoteID, "discussionId": nil, "found": false, "errors": errors, "scannedDiscussions": scanned, "scanComplete": false, "discussion": nil, "note": "Поиск комментария неполон: не считать его отсутствующим"}
+	result := map[string]any{"reference": parsed.Reference, "project": project, "iid": iid, "noteId": parsed.NoteID, "discussionId": nil, "found": false, "status": "unknown_incomplete", "errors": errors, "scannedDiscussions": scanned, "scanComplete": false, "discussion": nil, "note": "Поиск комментария неполон: не считать его отсутствующим"}
 	reason := "scan_limit"
 	if len(errors) > 0 {
 		reason = "api_error"

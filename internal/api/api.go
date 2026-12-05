@@ -348,8 +348,9 @@ func CheckRedmineAttachment(base, download string) (*url.URL, error) {
 }
 
 type Page struct {
-	Items []map[string]any
-	Next  int
+	Items        []map[string]any
+	Next         int
+	InvalidItems int
 }
 type Service struct {
 	Cfg             Config
@@ -420,7 +421,8 @@ func (s *Service) GLPage(ctx context.Context, rel string, page, perPage int, fre
 			return Page{}, fmt.Errorf("GitLab page number overflow")
 		}
 	}
-	return Page{Items: Objects(a), Next: next}, nil
+	items := Objects(a)
+	return Page{Items: items, Next: next, InvalidItems: len(a) - len(items)}, nil
 }
 func (s *Service) Project(ctx context.Context, alias string) (string, error) {
 	configured := s.Cfg.GitlabProject
