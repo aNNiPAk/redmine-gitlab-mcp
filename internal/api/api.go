@@ -32,6 +32,7 @@ type Config struct {
 	GitlabProjects     map[string]string `json:"gitlabProjects,omitempty"`
 	ArtifactDownloads  ArtifactConfig    `json:"artifactDownloads,omitempty"`
 	MaxConcurrentTools int               `json:"maxConcurrentTools,omitempty"`
+	fileTokens         [2]string
 }
 
 func LoadConfig(filename string) (Config, error) {
@@ -44,6 +45,7 @@ func LoadConfig(filename string) (Config, error) {
 	if e = json.Unmarshal(b, &c); e != nil {
 		return c, e
 	}
+	c.fileTokens = [2]string{c.RedmineAPIKey, c.GitlabToken}
 	if token := os.Getenv("REDMINE_API_KEY"); token != "" {
 		c.RedmineAPIKey = token
 	}

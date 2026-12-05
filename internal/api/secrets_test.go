@@ -20,4 +20,7 @@ func TestConfigEnvironmentTokens(t *testing.T) {
 	if cfg.RedmineAPIKey != "redmine-env-key" || cfg.GitlabToken != "gitlab-env-token" {
 		t.Fatal("environment credentials failed to override the file")
 	}
+	if got := cfg.Redactor()("legacy redmine-env-key gitlab-env-token"); got != "[redacted] [redacted] [redacted]" {
+		t.Fatal("redaction forgot overridden file credentials")
+	}
 }

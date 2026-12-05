@@ -8,7 +8,7 @@ import (
 
 func (c Config) Redactor() func(string) string {
 	var secrets []string
-	for _, token := range []string{c.GitlabToken, c.RedmineAPIKey} {
+	for _, token := range []string{c.GitlabToken, c.RedmineAPIKey, c.fileTokens[0], c.fileTokens[1]} {
 		if token != "" {
 			secrets = append(secrets, token, url.QueryEscape(token), url.PathEscape(token))
 		}
