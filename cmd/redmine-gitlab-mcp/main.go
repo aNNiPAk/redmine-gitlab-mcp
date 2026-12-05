@@ -359,21 +359,27 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 	}))
 	t = append(t, pipelineTools(s)...)
 	download := tool("download_job_artifact", "Save a GitLab job artifact locally when enabled by the operator. Get user confirmation before calling.", []string{"jobId"}, map[string]any{
-		"project":      sField("GitLab project ID, path or alias"),
-		"jobId":        nField(1, "CI job ID"),
-		"artifactPath": sField("Relative file path inside the archive. Omit to download the ZIP."),
+		"project":        sField("GitLab project ID, path or alias"),
+		"jobId":          nField(1, "CI job ID"),
+		"artifactPath":   sField("Relative file path inside the archive. Omit to download the ZIP."),
+		"expectedSha256": sField("Optional expected SHA-256 digest as 64 hex digits. A mismatch prevents saving the file."),
 	}, func(ctx context.Context, a map[string]any) (any, error) {
 		project, _ := stringField("project", a, false)
 		id, _ := positive("jobId", a, 0, true)
 		path, _ := stringField("artifactPath", a, false)
-		result, err := s.DownloadArtifact(ctx, project, id, path)
+		expected, _ := stringField("expectedSha256", a, false)
+		result, err := s.DownloadArtifactVerified(ctx, project, id, path, expected)
 		if err != nil {
 			return nil, err
 		}
 		details := api.Map(result)
 		if status := api.Str(details["status"]); status != "downloaded" {
 			action := "Check the job ID, artifact path and download configuration."
-			return nil, &mcp.ToolError{Code: status, Message: "Artifact download: " + status, Retryable: status == "download_failed", Partial: status == "budget_exceeded", SuggestedAction: action, Details: details}
+			var reason any
+			if status == "budget_exceeded" {
+				reason = status
+			}
+			return nil, &mcp.ToolError{Code: status, Message: "Artifact download: " + status, Retryable: status == "download_failed", Partial: reason != nil, IncompleteReason: reason, SuggestedAction: action, Details: details}
 		}
 		return result, nil
 	})

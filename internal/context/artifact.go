@@ -74,6 +74,10 @@ func artifactStatus(ctx context.Context, err error, metadata bool) string {
 }
 
 func (s *Service) DownloadArtifact(ctx context.Context, project string, jobID int, rawPath string) (any, error) {
+	return s.DownloadArtifactVerified(ctx, project, jobID, rawPath, "")
+}
+
+func (s *Service) DownloadArtifactVerified(ctx context.Context, project string, jobID int, rawPath, expectedSHA256 string) (any, error) {
 	cfg := s.API.Cfg.ArtifactDownloads
 	result := map[string]any{"project": project, "jobId": jobID, "artifactPath": nilIfEmpty(rawPath)}
 	failed := func(status string) (any, error) {
@@ -88,6 +92,11 @@ func (s *Service) DownloadArtifact(ctx context.Context, project string, jobID in
 	}
 	if err := cfg.Validate(); err != nil {
 		return failed("download_failed")
+	}
+	if expectedSHA256 != "" {
+		if decoded, err := hex.DecodeString(expectedSHA256); err != nil || len(decoded) != sha256.Size {
+			return failed("invalid_sha256")
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout())
 	defer cancel()
@@ -165,6 +174,10 @@ func (s *Service) DownloadArtifact(ctx context.Context, project string, jobID in
 	if n > limit {
 		return failed("too_large")
 	}
+	checksum := hex.EncodeToString(hash.Sum(nil))
+	if expectedSHA256 != "" && !strings.EqualFold(expectedSHA256, checksum) {
+		return failed("checksum_mismatch")
+	}
 	if err := temp.Sync(); err != nil {
 		return failed("download_failed")
 	}
@@ -194,7 +207,7 @@ func (s *Service) DownloadArtifact(ctx context.Context, project string, jobID in
 			return failed("cancelled")
 		}
 		result["fileName"], result["savedPath"] = fileName, filepath.Join(dir, fileName)
-		result["sizeBytes"], result["sha256"] = n, hex.EncodeToString(hash.Sum(nil))
+		result["sizeBytes"], result["sha256"] = n, checksum
 		result["sourceJobUrl"], result["downloadedAt"] = meta["web_url"], time.Now().UTC().Format(time.RFC3339)
 		result["status"] = "downloaded"
 		return result, nil

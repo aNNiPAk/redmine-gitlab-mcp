@@ -54,7 +54,8 @@ func TestArtifactDownload(t *testing.T) {
 	ctx := context.Background()
 	paths := map[string]bool{}
 	for _, path := range []string{"", "", "bin/build ü.txt"} {
-		data, err := s.DownloadArtifact(ctx, "", 1, path)
+		expected := fmt.Sprintf("%X", sha256.Sum256([]byte("artifact contents")))
+		data, err := s.DownloadArtifactVerified(ctx, "", 1, path, expected)
 		res := api.Map(data)
 		if err != nil || res["status"] != "downloaded" || res["sha256"] != fmt.Sprintf("%x", sha256.Sum256([]byte("artifact contents"))) {
 			t.Fatalf("download: %v, %v", res, err)
@@ -84,6 +85,10 @@ func TestArtifactDownload(t *testing.T) {
 	}
 	if externalHits.Load() != 0 {
 		t.Fatal("external redirect was followed")
+	}
+	if data, err := s.DownloadArtifactVerified(ctx, "", 1, "", strings.Repeat("0", 64)); err != nil ||
+		api.Map(data)["status"] != "checksum_mismatch" || api.Map(data)["savedPath"] != nil {
+		t.Fatalf("digest mismatch: %v, %v", data, err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
