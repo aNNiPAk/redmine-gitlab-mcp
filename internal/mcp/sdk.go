@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"os"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -11,7 +13,12 @@ import (
 
 // RunSDK runs the opt-in SDK transport with the same tool definitions as Serve.
 func (s *Server) RunSDK(ctx context.Context) error {
-	return s.sdkServer().Run(ctx, &official.StdioTransport{MaxLineLength: maxMessageBytes})
+	return s.ServeSDK(ctx, os.Stdin, os.Stdout)
+}
+
+// ServeSDK runs the SDK using a newline-delimited bidirectional stream.
+func (s *Server) ServeSDK(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
+	return s.sdkServer().Run(ctx, &official.IOTransport{Reader: in, Writer: out, MaxLineLength: maxMessageBytes})
 }
 
 func (s *Server) sdkServer() *official.Server {

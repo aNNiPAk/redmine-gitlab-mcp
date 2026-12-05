@@ -1,8 +1,12 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +14,55 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	official "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestSDKStdioDiscoveryAndFrameErrors(t *testing.T) {
+	for _, sample := range []struct {
+		name, invalid string
+	}{
+		{"invalid-json", "{bad"},
+		{"oversized", `{"jsonrpc":"2.0","method":"ping","params":{"padding":"` + strings.Repeat("x", maxMessageBytes) + `"}}`},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			in, input := io.Pipe()
+			replies, out := io.Pipe()
+			defer input.Close()
+			defer replies.Close()
+			unblock := context.AfterFunc(ctx, func() {
+				_ = input.Close()
+				_ = replies.Close()
+			})
+			defer unblock()
+			done := make(chan error, 1)
+			go func() { done <- (&Server{Version: "1.1.1"}).ServeSDK(ctx, in, out) }()
+			const request = `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+			if _, err := fmt.Fprintln(input, request); err != nil {
+				t.Fatal(err)
+			}
+			stream := bufio.NewReader(replies)
+			line, err := stream.ReadBytes('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reply struct {
+				Result struct {
+					ResultType, CacheScope string
+					SupportedVersions      []string
+				}
+			}
+			if err := json.Unmarshal(line, &reply); err != nil || reply.Result.ResultType != "complete" ||
+				reply.Result.CacheScope != "private" || len(reply.Result.SupportedVersions) != 5 {
+				t.Fatalf("modern discovery: %s (%v)", line, err)
+			}
+			_, _ = fmt.Fprintln(input, sample.invalid)
+			_ = input.Close()
+			if err := <-done; err == nil || ctx.Err() != nil {
+				t.Fatalf("expected SDK to close the stream with a frame error, got %v (context: %v)", err, ctx.Err())
+			}
+		})
+	}
+}
 
 func TestSDKToolContracts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
