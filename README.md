@@ -66,6 +66,18 @@ curl -fsSL https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/ins
 
 ## Проверка подключения
 
+Подкоманда `setup` помогает подключить установленный бинарник к MCP-клиенту. Первая версия автоматически обновляет пользовательскую регистрацию Codex CLI `0.172.0`, если штатная команда сохраняет остальной TOML. Для остальных клиентов выводится пример ручной настройки. Определение клиентов и предварительный просмотр выполняются без запуска найденных программ.
+
+```text
+redmine-gitlab-mcp setup --list-clients
+redmine-gitlab-mcp setup --client codex --dry-run
+redmine-gitlab-mcp setup --client codex
+redmine-gitlab-mcp setup --doctor
+redmine-gitlab-mcp setup --uninstall-client codex
+```
+
+`setup --doctor` проверяет локальный MCP-сеанс и список инструментов. Для проверки доступа к Redmine и GitLab используйте прежний флаг `--doctor` без подкоманды. Установщики Windows и Linux пока сохраняют свою процедуру регистрации клиентов.
+
 Если сервер не может получить данные, выполните:
 
 ```powershell

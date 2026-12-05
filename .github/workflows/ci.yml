@@ -49,6 +49,8 @@ jobs:
       - name: Test bootstrap in Windows PowerShell
         shell: powershell
         run: .\tests\install-online.ps1
+      - name: Test Go setup manager
+        run: go test ./internal/setup
       - name: Test bootstrap in PowerShell 7
         shell: pwsh
         run: .\tests\install-online.ps1
