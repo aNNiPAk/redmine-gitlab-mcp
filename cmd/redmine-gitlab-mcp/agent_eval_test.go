@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"redmine-gitlab-mcp/internal/api"
 	projectcontext "redmine-gitlab-mcp/internal/context"
 	"redmine-gitlab-mcp/internal/mcp"
@@ -141,6 +143,9 @@ func replayScenario(t *testing.T, sample agentScenario) {
 			t.Fatalf("%s failed at protocol level: %s (%v)", call.Tool, output, err)
 		}
 		value := reply.Result["structuredContent"]
+		if value != nil {
+			checkReplayOutputSchema(t, call.Tool, value)
+		}
 		if value == nil {
 			if meta, ok := reply.Result["_meta"].(map[string]any); ok {
 				if details, exists := meta["io.redmine-gitlab-mcp/error"]; exists {
@@ -186,6 +191,25 @@ func replayScenario(t *testing.T, sample agentScenario) {
 		t.Fatalf("wrong final claims: %s, expected %v", encoded, sample.Answer)
 	}
 	t.Logf("success=true tool_calls=%d response_bytes=%d", len(sample.Calls), responseBytes)
+}
+
+func checkReplayOutputSchema(t *testing.T, name string, value any) {
+	t.Helper()
+	definition, err := json.Marshal(outputSchema(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(definition, &schema); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatalf("%s output schema: %v", name, err)
+	}
+	if err := resolved.Validate(value); err != nil {
+		t.Fatalf("%s structuredContent does not match outputSchema: %v", name, err)
+	}
 }
 
 func evalPointer(value any, pointer string) (any, bool) {
