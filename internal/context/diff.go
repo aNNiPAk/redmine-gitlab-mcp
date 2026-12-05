@@ -10,22 +10,24 @@ import (
 	"redmine-gitlab-mcp/internal/refs"
 )
 
-func selectedDiff(files any, path string) ([]map[string]any, error) {
+func selectedDiff(files any, path string) ([]map[string]any, bool, error) {
 	a, ok := files.([]any)
 	if !ok {
-		return nil, fmt.Errorf("GitLab вернул некорректный diff")
+		return nil, false, fmt.Errorf("GitLab вернул некорректный diff")
 	}
 	selected := []map[string]any{}
+	malformed := false
 	for _, item := range a {
 		f, ok := item.(map[string]any)
-		if !ok {
+		if !ok || (api.Str(f["old_path"]) == "" && api.Str(f["new_path"]) == "") {
+			malformed = true
 			continue
 		}
 		if path == "" || api.Str(f["old_path"]) == path || api.Str(f["new_path"]) == path {
 			selected = append(selected, f)
 		}
 	}
-	return selected, nil
+	return selected, malformed, nil
 }
 func diffReason(files []map[string]any, overflow, timeout bool) string {
 	switch {
@@ -105,7 +107,7 @@ func (s *Service) MRDiffAtHead(ctx context.Context, reference, path string, offs
 		rawFiles = []any{}
 		reason = "missing_changes"
 	}
-	files, e := selectedDiff(rawFiles, path)
+	files, malformed, e := selectedDiff(rawFiles, path)
 	if e != nil {
 		return nil, e
 	}
@@ -113,12 +115,15 @@ func (s *Service) MRDiffAtHead(ctx context.Context, reference, path string, offs
 	if reason == "" || overflow {
 		reason = diffReason(files, overflow, false)
 	}
+	if reason == "" && malformed {
+		reason = "invalid_diff_entries"
+	}
 	result := map[string]any{"reference": reference, "project": project, "iid": iid, "path": nilIfEmpty(path), "overflow": overflow, "note": "При серверном усечении diff используйте локальный Git и SHA коммитов"}
 	result["headSha"], result["sourceSha"] = nilIfEmpty(head), nilIfEmpty(source)
 	if e := diffCompleteness(result, files, path, reason); e != nil {
 		return nil, e
 	}
-	part, e := Slice(s.redact(renderDiff(files)), offset, DiffChunk)
+	part, e := s.diffPage(files, offset, result["status"] == "unknown_incomplete")
 	if e != nil {
 		return nil, e
 	}
@@ -145,28 +150,33 @@ func (s *Service) CommitDiff(ctx context.Context, sha, project, reference, path,
 	if e != nil {
 		return nil, e
 	}
-	files, e := selectedDiff(obj, path)
+	files, malformed, e := selectedDiff(obj, path)
 	if e != nil {
 		return nil, e
 	}
 	meta, me := safeSection("commit_details", func() (map[string]any, error) { return doc(ctx, s.API.Gitlab, prefix, refresh) })
 	summary := diffSummary(files)
 	var content map[string]any
-	if mode == "full" {
-		content, e = Slice(s.redact(renderDiff(files)), offset, DiffChunk)
-		if e != nil {
-			return nil, e
-		}
-	}
 	errors := failures(me)
 	res := map[string]any{"sha": sha, "project": id, "reference": nilIfEmpty(reference), "mode": mode, "path": nilIfEmpty(path), "title": meta["title"], "message": meta["message"], "committed_date": meta["committed_date"], "partial": len(errors) > 0, "errors": errors, "changed_files_count": len(summary), "changed_files": summary[:min(len(summary), 200)], "filesPreviewTruncated": len(summary) > 200, "note": "GitLab 11.11.3 может ограничивать diff на сервере; отсутствие файла не доказывает, что его не меняли"}
 	reason := diffReason(files, false, false)
+	if reason == "" && malformed {
+		reason = "invalid_diff_entries"
+	}
 	if path != "" && len(files) == 0 {
-		reason = "diff_completeness_unknown"
+		if reason == "" {
+			reason = "diff_completeness_unknown"
+		}
 	} else if reason == "" && me != nil {
 		reason = "api_error"
 	}
 	_ = diffCompleteness(res, files, path, reason)
+	if mode == "full" {
+		content, e = s.diffPage(files, offset, res["status"] == "unknown_incomplete")
+		if e != nil {
+			return nil, e
+		}
+	}
 	if content != nil {
 		res["offset"] = content["offset"]
 		res["totalLength"] = content["totalLength"]
@@ -199,7 +209,7 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 	if rawFiles == nil && (timedOut || overflow) {
 		rawFiles = []any{}
 	}
-	files, e := selectedDiff(rawFiles, path)
+	files, malformed, e := selectedDiff(rawFiles, path)
 	if e != nil {
 		return nil, e
 	}
@@ -217,11 +227,15 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 		latest = commitSummary(c)
 	}
 	res := map[string]any{"from": from, "to": to, "project": id, "reference": nilIfEmpty(reference), "straight": straight, "mode": mode, "path": nilIfEmpty(path), "compare_timeout": api.Bool(data["compare_timeout"]), "compare_same_ref": api.Bool(data["compare_same_ref"]), "latest_commit": latest, "commits_count": len(commits), "commits": preview, "commitsPreviewTruncated": len(commits) > 50, "changed_files_count": len(summary), "changed_files": summary[:min(len(summary), 200)], "filesPreviewTruncated": len(summary) > 200, "note": "compare_timeout и ограничения сервера GitLab могут делать diff неполным"}
-	if e := diffCompleteness(res, files, path, diffReason(files, overflow, timedOut)); e != nil {
+	reason := diffReason(files, overflow, timedOut)
+	if reason == "" && malformed {
+		reason = "invalid_diff_entries"
+	}
+	if e := diffCompleteness(res, files, path, reason); e != nil {
 		return nil, e
 	}
 	if mode == "full" {
-		part, e := Slice(s.redact(renderDiff(files)), offset, DiffChunk)
+		part, e := s.diffPage(files, offset, res["status"] == "unknown_incomplete")
 		if e != nil {
 			return nil, e
 		}
@@ -231,6 +245,12 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 		res["diff"] = part["text"]
 	}
 	return res, nil
+}
+func (s *Service) diffPage(files []map[string]any, offset int, unavailable bool) (map[string]any, error) {
+	if unavailable {
+		return map[string]any{"offset": offset, "totalLength": 0, "nextOffset": nil, "text": ""}, nil
+	}
+	return Slice(s.redact(renderDiff(files)), offset, DiffChunk)
 }
 func (s *Service) PipelineJobs(ctx context.Context, reference string, pipelineID, page int) (any, error) {
 	return s.ProjectPipelineJobs(ctx, "", reference, pipelineID, page, false)

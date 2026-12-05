@@ -13,7 +13,11 @@ import (
 
 func (s *Service) FindRelated(ctx context.Context, issueID int, project string, refresh bool) (any, error) {
 	issue, ie := safeSection("redmine_issue", func() (map[string]any, error) {
-		return doc(ctx, s.API.Redmine, fmt.Sprintf("issues/%d.json?include=journals,relations", issueID), refresh)
+		result, err := doc(ctx, s.API.Redmine, fmt.Sprintf("issues/%d.json?include=journals,relations", issueID), refresh)
+		if err == nil && result["issue"] == nil {
+			return nil, fmt.Errorf("Redmine did not return the issue")
+		}
+		return result, err
 	})
 	i := api.Map(issue["issue"])
 	text := api.Str(i["description"])

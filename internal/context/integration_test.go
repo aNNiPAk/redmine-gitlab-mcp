@@ -207,7 +207,7 @@ func TestIncompleteDiffAndSearch(t *testing.T) {
 	defer server.Close()
 	s := New(api.Config{GitlabURL: server.URL, RedmineURL: server.URL, GitlabProject: "42"})
 	ctx := context.Background()
-	diff, err := s.MRDiff(ctx, "!9", "missing.txt", 0)
+	diff, err := s.MRDiff(ctx, "!9", "missing.txt", 10)
 	if err != nil || api.Map(diff)["status"] != "unknown_incomplete" || api.Map(diff)["incompleteReason"] != "server_truncated" {
 		t.Fatalf("overflow: %v, %v", diff, err)
 	}
