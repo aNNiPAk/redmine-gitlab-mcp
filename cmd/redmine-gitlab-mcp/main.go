@@ -67,6 +67,12 @@ func tool(name, desc string, required []string, props map[string]any, handler fu
 		Annotations:  map[string]any{"readOnlyHint": readOnly, "destructiveHint": false, "idempotentHint": readOnly, "openWorldHint": true},
 		Handler: func(ctx context.Context, args map[string]any) (any, error) {
 			result, err := handler(api.WithBudget(ctx, 64, 64<<20), args)
+			if errors.Is(err, projectcontext.ErrSnapshotChanged) {
+				return nil, &mcp.ToolError{Code: "snapshot_changed", Message: err.Error(), SuggestedAction: "Start again from offset 0 with refresh enabled where available."}
+			}
+			if errors.Is(err, projectcontext.ErrSnapshotUnavailable) {
+				return nil, &mcp.ToolError{Code: "snapshot_unavailable", Message: err.Error(), Retryable: true, Partial: true, IncompleteReason: "snapshot_unavailable", SuggestedAction: "Start again from offset 0 and verify the source version."}
+			}
 			if errors.Is(err, api.ErrBudgetExceeded) {
 				return nil, &mcp.ToolError{Code: "budget_exceeded", Message: err.Error(), Partial: true, IncompleteReason: "budget_exceeded", SuggestedAction: "Narrow the request or retrieve one page at a time."}
 			}
@@ -169,7 +175,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.MergeRequest(ctx, ref, mode, dp, cp, r)
 	}))
-	t = append(t, tool("get_mr_review", "Read MR review, unresolved discussions, linkedDiscussions, commitReferences; paginate with nextOffset", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "offset": nField(0, "Review offset"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Page size default 20"}, "includeResolved": bField("Include resolved discussions"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_mr_review", "Read MR review, unresolved discussions, linkedDiscussions, commitReferences; paginate with nextOffset", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "offset": nField(0, "Review offset"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Page size default 20"}, "includeResolved": bField("Include resolved discussions"), "refresh": bField("Bypass cache"), "expectedSnapshotToken": sField("Use snapshotToken from the previous page to detect changes")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
@@ -193,7 +199,8 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		if e != nil {
 			return nil, e
 		}
-		return s.Review(ctx, ref, off, limit, include, r)
+		expected, _ := stringField("expectedSnapshotToken", a, false)
+		return s.ReviewSnapshot(ctx, ref, off, limit, include, r, expected)
 	}))
 	t = append(t, tool("get_mr_discussion", "Return entire thread by !9999#note_99999, theme!9999#note_99999 or full GitLab URL; nonrecursive", []string{"reference"}, map[string]any{"reference": sField("MR comment link"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
@@ -221,7 +228,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.FindRelated(ctx, id, project, r)
 	}))
-	t = append(t, tool("get_merge_request_diff", "Read MR diff with optional path filter and 16000-character chunks", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "path": sField("Optional file path"), "offset": nField(0, "Diff text offset")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_merge_request_diff", "Read MR diff with optional path filter and 16000-character chunks", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "path": sField("Optional file path"), "offset": nField(0, "Diff text offset"), "expectedHeadSha": sField("Expected headSha from a prior diff or review")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
@@ -234,7 +241,8 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		if e != nil {
 			return nil, e
 		}
-		return s.MRDiff(ctx, ref, path, offset)
+		expected, _ := stringField("expectedHeadSha", a, false)
+		return s.MRDiffAtHead(ctx, ref, path, offset, expected)
 	}))
 	t = append(t, tool("get_commit_diff", "Get a commit diff by SHA, optionally project or reference, path, summary/full, chunk offset", []string{"sha"}, map[string]any{"sha": sField("7-40 hex SHA"), "project": sField("Project alias or ID"), "reference": sField("MR reference instead of project"), "path": sField("Optional file path"), "mode": map[string]any{"type": "string", "enum": []string{"summary", "full"}}, "offset": nField(0, "Chunk offset"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		sha, e := stringField("sha", a, true)

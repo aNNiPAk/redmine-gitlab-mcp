@@ -144,6 +144,11 @@ func (s *Service) allDiscussions(ctx context.Context, base, project string, iid 
 	return all, false, errors
 }
 func (s *Service) Review(ctx context.Context, reference string, offset, limit int, includeResolved, refresh bool) (any, error) {
+	return s.ReviewSnapshot(ctx, reference, offset, limit, includeResolved, refresh, "")
+}
+
+func (s *Service) ReviewSnapshot(ctx context.Context, reference string, offset, limit int, includeResolved, refresh bool, expected string) (any, error) {
+	refresh = refresh || expected != ""
 	iid, project, base, e := s.mrLocation(ctx, reference)
 	if e != nil {
 		return nil, e
@@ -153,6 +158,22 @@ func (s *Service) Review(ctx context.Context, reference string, offset, limit in
 		return nil, e
 	}
 	all, complete, errors := s.allDiscussions(ctx, base, project, iid, refresh)
+	head := api.Map(mr["diff_refs"])["head_sha"]
+	if head == nil {
+		head = mr["sha"]
+	}
+	var snapshot string
+	if complete {
+		snapshot = reviewSnapshot(project, iid, head, all, includeResolved)
+	}
+	if expected != "" {
+		if !complete {
+			return nil, ErrSnapshotUnavailable
+		}
+		if expected != snapshot {
+			return nil, ErrSnapshotChanged
+		}
+	}
 	human := []map[string]any{}
 	unresolved := []map[string]any{}
 	resolved := []map[string]any{}
@@ -183,10 +204,6 @@ func (s *Service) Review(ctx context.Context, reference string, offset, limit in
 	end := min(len(source), offset+limit)
 	if end < len(source) {
 		next = end
-	}
-	head := api.Map(mr["diff_refs"])["head_sha"]
-	if head == nil {
-		head = mr["sha"]
 	}
 	resultItems := []any{}
 	for _, d := range source[offset:end] {
@@ -249,6 +266,7 @@ func (s *Service) Review(ctx context.Context, reference string, offset, limit in
 		reason = "scan_limit"
 	}
 	setCompleteness(res, reason)
+	res["snapshotToken"] = nilIfEmpty(snapshot)
 	if complete {
 		res["unresolvedCount"] = len(unresolved)
 		res["resolvedCount"] = len(resolved)

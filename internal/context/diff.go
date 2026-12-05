@@ -74,13 +74,30 @@ func renderDiff(files []map[string]any) string {
 	return strings.Join(parts, "\n\n")
 }
 func (s *Service) MRDiff(ctx context.Context, reference, path string, offset int) (any, error) {
+	return s.MRDiffAtHead(ctx, reference, path, offset, "")
+}
+
+func (s *Service) MRDiffAtHead(ctx context.Context, reference, path string, offset int, expectedHead string) (any, error) {
 	iid, project, base, e := s.mrLocation(ctx, reference)
 	if e != nil {
 		return nil, e
 	}
-	data, e := doc(ctx, s.API.Gitlab, base+"/changes", false)
+	data, e := doc(ctx, s.API.Gitlab, base+"/changes", expectedHead != "")
 	if e != nil {
 		return nil, e
+	}
+	head := api.Str(api.Map(data["diff_refs"])["head_sha"])
+	source := api.Str(data["sha"])
+	if head == "" {
+		head = source
+	}
+	if expectedHead != "" {
+		if head == "" {
+			return nil, ErrSnapshotUnavailable
+		}
+		if !strings.EqualFold(head, expectedHead) {
+			return nil, ErrSnapshotChanged
+		}
 	}
 	rawFiles := data["changes"]
 	reason := ""
@@ -97,6 +114,7 @@ func (s *Service) MRDiff(ctx context.Context, reference, path string, offset int
 		reason = diffReason(files, overflow, false)
 	}
 	result := map[string]any{"reference": reference, "project": project, "iid": iid, "path": nilIfEmpty(path), "overflow": overflow, "note": "При серверном усечении diff используйте локальный Git и SHA коммитов"}
+	result["headSha"], result["sourceSha"] = nilIfEmpty(head), nilIfEmpty(source)
 	if e := diffCompleteness(result, files, path, reason); e != nil {
 		return nil, e
 	}
