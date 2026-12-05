@@ -129,6 +129,10 @@ func TestProjectPipelineQueries(t *testing.T) {
 	if err != nil || api.Map(data)["partial"] != true || api.Map(data)["jobsComplete"] != false {
 		t.Fatalf("jobs access failure: %v, %v", data, err)
 	}
+	data, err = s.Pipeline(api.WithBudget(ctx, 1, 1000), "", 18, 2, 50, true)
+	if err != nil || api.Map(data)["incompleteReason"] != "budget_exceeded" || api.Map(data)["partial"] != true {
+		t.Fatalf("jobs budget: %v, %v", data, err)
+	}
 	if _, err := s.Pipeline(ctx, "43", 18, 1, 50, false); err == nil {
 		t.Fatal("accepted a pipeline from the wrong project")
 	}

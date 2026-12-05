@@ -24,13 +24,14 @@ import (
 )
 
 type Config struct {
-	RedmineURL        string            `json:"redmineUrl"`
-	RedmineAPIKey     string            `json:"redmineApiKey"`
-	GitlabURL         string            `json:"gitlabUrl"`
-	GitlabToken       string            `json:"gitlabToken"`
-	GitlabProject     string            `json:"gitlabProject"`
-	GitlabProjects    map[string]string `json:"gitlabProjects,omitempty"`
-	ArtifactDownloads ArtifactConfig    `json:"artifactDownloads,omitempty"`
+	RedmineURL         string            `json:"redmineUrl"`
+	RedmineAPIKey      string            `json:"redmineApiKey"`
+	GitlabURL          string            `json:"gitlabUrl"`
+	GitlabToken        string            `json:"gitlabToken"`
+	GitlabProject      string            `json:"gitlabProject"`
+	GitlabProjects     map[string]string `json:"gitlabProjects,omitempty"`
+	ArtifactDownloads  ArtifactConfig    `json:"artifactDownloads,omitempty"`
+	MaxConcurrentTools int               `json:"maxConcurrentTools,omitempty"`
 }
 
 func LoadConfig(filename string) (Config, error) {
@@ -45,6 +46,9 @@ func LoadConfig(filename string) (Config, error) {
 	}
 	if e = c.ArtifactDownloads.Validate(); e != nil {
 		return c, e
+	}
+	if c.MaxConcurrentTools < 0 || c.MaxConcurrentTools > 32 {
+		return c, fmt.Errorf("maxConcurrentTools must be between 0 and 32")
 	}
 	if strings.TrimSpace(c.RedmineURL) == "" || c.RedmineAPIKey == "" || strings.TrimSpace(c.GitlabURL) == "" || c.GitlabToken == "" || strings.TrimSpace(c.GitlabProject) == "" {
 		return c, fmt.Errorf("заполните redmineUrl, redmineApiKey, gitlabUrl, gitlabToken и gitlabProject")
@@ -80,6 +84,7 @@ type Failure struct {
 	Message   string `json:"message"`
 	Status    *int   `json:"status"`
 	Retryable bool   `json:"retryable"`
+	Code      string `json:"code,omitempty"`
 }
 type HTTPError struct {
 	Status    int
@@ -95,6 +100,9 @@ func (e *HTTPError) Error() string {
 }
 func Failed(section string, e error) Failure {
 	f := Failure{Section: section, Message: e.Error()}
+	if errors.Is(e, ErrBudgetExceeded) {
+		f.Code = "budget_exceeded"
+	}
 	var h *HTTPError
 	if errors.As(e, &h) {
 		if h.Status > 0 {
@@ -209,6 +217,9 @@ func (c *Client) Get(ctx context.Context, u *url.URL, limit int) ([]byte, http.H
 func (c *Client) get(ctx context.Context, u *url.URL, limit int, allowPrefix bool) ([]byte, http.Header, error) {
 	safe := u.Scheme + "://" + u.Host + u.EscapedPath()
 	for attempt := 0; attempt < 3; attempt++ {
+		if err := takeRequest(ctx); err != nil {
+			return nil, nil, err
+		}
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if e != nil {
 			return nil, nil, e
@@ -233,7 +244,6 @@ func (c *Client) get(ctx context.Context, u *url.URL, limit int, allowPrefix boo
 			return nil, nil, &HTTPError{URLPath: safe, Retryable: transient}
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 			resp.Body.Close()
 			r := retryable(resp.StatusCode)
 			w := retryWait(resp.Header.Get("Retry-After"), attempt)
@@ -251,7 +261,7 @@ func (c *Client) get(ctx context.Context, u *url.URL, limit int, allowPrefix boo
 			resp.Body.Close()
 			return nil, nil, fmt.Errorf("ответ превышает лимит %d байт (%s)", limit, safe)
 		}
-		body, e := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+		body, e := io.ReadAll(io.LimitReader(readWithinBudget(ctx, resp.Body), int64(limit)+1))
 		resp.Body.Close()
 		if e != nil {
 			return nil, nil, e

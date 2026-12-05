@@ -50,7 +50,7 @@ func main() {
 		}
 		return
 	}
-	server := &mcp.Server{Version: version.Version, Tools: tools(service)}
+	server := &mcp.Server{Version: version.Version, Tools: tools(service), MaxConcurrent: cfg.MaxConcurrentTools}
 	fmt.Fprintln(os.Stderr, "Redmine GitLab MCP", version.Version, "ready (stdio, read-only)")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -60,7 +60,9 @@ func main() {
 	}
 }
 func tool(name, desc string, required []string, props map[string]any, handler func(context.Context, map[string]any) (any, error)) mcp.Tool {
-	return mcp.Tool{Name: name, Description: desc, Schema: mcp.Schema(required, props), Handler: handler}
+	return mcp.Tool{Name: name, Description: desc, Schema: mcp.Schema(required, props), Handler: func(ctx context.Context, args map[string]any) (any, error) {
+		return handler(api.WithBudget(ctx, 64, 64<<20), args)
+	}}
 }
 func sField(desc string) any { return mcp.Field("string", desc) }
 func bField(desc string) any { return mcp.Field("boolean", desc) }

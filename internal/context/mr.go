@@ -305,5 +305,11 @@ func (s *Service) Discussion(ctx context.Context, reference string, refresh bool
 		}
 		page = p.Next
 	}
-	return map[string]any{"reference": parsed.Reference, "project": project, "iid": iid, "noteId": parsed.NoteID, "discussionId": nil, "found": false, "partial": true, "errors": errors, "scannedDiscussions": scanned, "scanComplete": false, "discussion": nil, "note": "Поиск комментария неполон: не считать его отсутствующим"}, nil
+	result := map[string]any{"reference": parsed.Reference, "project": project, "iid": iid, "noteId": parsed.NoteID, "discussionId": nil, "found": false, "errors": errors, "scannedDiscussions": scanned, "scanComplete": false, "discussion": nil, "note": "Поиск комментария неполон: не считать его отсутствующим"}
+	reason := "scan_limit"
+	if len(errors) > 0 {
+		reason = "api_error"
+	}
+	setCompleteness(result, reason)
+	return result, nil
 }

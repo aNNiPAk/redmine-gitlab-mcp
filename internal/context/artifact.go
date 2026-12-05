@@ -53,6 +53,9 @@ func artifactStatus(ctx context.Context, err error, metadata bool) string {
 	if ctx.Err() != nil {
 		return "cancelled"
 	}
+	if errors.Is(err, api.ErrBudgetExceeded) {
+		return "budget_exceeded"
+	}
 	var remote *api.HTTPError
 	if errors.As(err, &remote) {
 		switch remote.Status {

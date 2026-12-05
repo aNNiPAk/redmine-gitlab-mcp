@@ -68,6 +68,14 @@ func nullableInt(n int) any {
 	return n
 }
 func setCompleteness(result map[string]any, reason string) {
+	if errors, ok := result["errors"].([]api.Failure); ok {
+		for _, failure := range errors {
+			if failure.Code == "budget_exceeded" {
+				reason = failure.Code
+				break
+			}
+		}
+	}
 	result["complete"] = reason == ""
 	result["partial"] = reason != ""
 	result["incompleteReason"] = nilIfEmpty(reason)

@@ -44,12 +44,15 @@ var artifactTransport = func() *http.Transport {
 }()
 
 func (c *Client) OpenArtifact(ctx context.Context, rel string) (*http.Response, error) {
+	if err := takeRequest(ctx); err != nil {
+		return nil, err
+	}
 	u := c.URL(rel)
 	client := &http.Client{Transport: artifactTransport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || req.URL.Scheme != u.Scheme || req.URL.Host != u.Host || req.URL.User != nil {
 			return http.ErrUseLastResponse
 		}
-		return nil
+		return takeRequest(ctx)
 	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -58,6 +61,9 @@ func (c *Client) OpenArtifact(ctx context.Context, rel string) (*http.Response, 
 	req.Header.Set(c.Header, c.Token)
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrBudgetExceeded) {
+			return nil, ErrBudgetExceeded
+		}
 		return nil, errors.New("artifact connection failed")
 	}
 	if resp.StatusCode != http.StatusOK {
