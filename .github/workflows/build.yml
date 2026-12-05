@@ -112,6 +112,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: redmine-gitlab-mcp-windows-amd64
@@ -130,4 +131,8 @@ jobs:
           mv windows/redmine-gitlab-mcp-windows-amd64.zip linux/redmine-gitlab-mcp-linux-amd64.tar.gz .
           cat windows/SHA256SUMS linux/SHA256SUMS > SHA256SUMS
           sha256sum --strict -c SHA256SUMS
-          gh release create "$TAG" redmine-gitlab-mcp-windows-amd64.zip redmine-gitlab-mcp-linux-amd64.tar.gz SHA256SUMS --verify-tag --generate-notes
+          notes=(--generate-notes)
+          if [[ -f "../releases/$TAG.md" ]]; then
+            notes=(--notes-file "../releases/$TAG.md")
+          fi
+          gh release create "$TAG" redmine-gitlab-mcp-windows-amd64.zip redmine-gitlab-mcp-linux-amd64.tar.gz SHA256SUMS --verify-tag "${notes[@]}"
