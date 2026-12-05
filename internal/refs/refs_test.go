@@ -1,9 +1,43 @@
 package refs
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func FuzzParseMRReference(f *testing.F) {
+	const base = "https://git.example.test/git"
+	for _, sample := range []string{"!26", "theme!26", base + "/dev/theme/-/merge_requests/26", "../a!26", "https://foreign.test/dev/a/-/merge_requests/26"} {
+		f.Add(sample)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		parsed, err := ParseMRReference(raw, base)
+		if err != nil {
+			return
+		}
+		normalized := fmt.Sprintf("%s!%d", parsed.Alias, parsed.IID)
+		if got, err := ParseMR(normalized); err != nil || got != parsed || parsed.IID <= 0 {
+			t.Fatalf("invalid normalized MR: %+v, %v", got, err)
+		}
+	})
+}
+
+func FuzzParseDiscussion(f *testing.F) {
+	const base = "https://git.example.test/git"
+	for _, sample := range []string{"!26#note_4", base + "/dev/theme/-/merge_requests/26#note_4", "theme!2#note_0", "https://foreign.test/dev/a/-/merge_requests/26#note_4"} {
+		f.Add(sample)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		link, err := ParseDiscussion(raw, base)
+		if err != nil {
+			return
+		}
+		if normalized, err := ParseDiscussion(link.Reference, base); err != nil || normalized != link || link.NoteID <= 0 {
+			t.Fatalf("invalid normalized discussion: %+v, %v", normalized, err)
+		}
+	})
+}
 
 func TestParseMRReferenceURL(t *testing.T) {
 	base := "https://git.example.com/gitlab"
