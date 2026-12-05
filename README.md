@@ -17,7 +17,13 @@ Redmine GitLab MCP помогает AI-ассистентам получать �
 
 ## Установка в Windows
 
-Вставьте команду в PowerShell или командную строку Windows:
+Вставьте команду в Windows PowerShell 5.1 или PowerShell 7:
+
+```powershell
+irm https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.ps1 | iex
+```
+
+Если старая среда PowerShell не подключается к GitHub, используйте вариант с явным TLS 1.2:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.ps1 | iex"
@@ -38,6 +44,25 @@ Pi версии 0.99 и новее поддерживает MCP встроенн
 Настройте HTTPS для Redmine и GitLab. При сохранении токенов в `config.local.json` учитывайте, что файл и резервные копии содержат их открытым текстом. Для токенов также поддерживаются переменные окружения.
 
 Для проверки скачанного архива можно сравнить вывод `Get-FileHash .\redmine-gitlab-mcp-windows-amd64.zip -Algorithm SHA256` с файлом `SHA256SUMS` из релиза.
+
+## Установка в Linux x86‑64
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.sh | bash
+```
+
+Установщик использует Bash, `curl`, GNU `tar`, `sha256sum`, `awk` и обычные утилиты файловой системы. Go, Git, `jq` и `sudo` для установки не требуются. Мастер читает ответы из `/dev/tty` и скрывает ввод токенов. Выберите Copilot Global, OpenCode 1 или 2, Pi, Zed либо ручную настройку. Для JSONC и других конфигураций, которые установщик не может безопасно обновить, он выведет абсолютный путь команды для ручной регистрации.
+
+По умолчанию программа и `config.local.json` находятся в `~/.local/share/redmine-gitlab-mcp/`, а ссылка на бинарник — в `~/.local/bin/`. При заданном `XDG_DATA_HOME` программа устанавливается туда. Добавьте `~/.local/bin` в PATH, если хотите запускать её по имени из терминала. Запись MCP-клиента использует абсолютный путь. Повторный запуск сохраняет прежний конфиг. Прежняя установка хранится в приватном временном каталоге до завершения обновления и восстанавливается при ошибке.
+
+Для запуска без TTY укажите клиент явно. При первичной настройке задайте `REDMINE_URL`, `GITLAB_URL`, `GITLAB_PROJECT`, `REDMINE_API_KEY` и `GITLAB_TOKEN` в окружении. Установщик сохраняет адреса и проект. Токены оставляет в окружении, поэтому предоставьте их и процессу MCP-клиента.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.sh |
+  bash -s -- --non-interactive --client manual
+```
+
+Команды установки исполняют скрипт из сети. Если хотите проверить его заранее, скачайте скрипт, прочитайте его и запустите локально. Для ручной установки скачайте архив и `SHA256SUMS` из одного выпуска, сверяйте сумму перед распаковкой и регистрируйте абсолютный путь к бинарнику. SHA-256 из того же источника проверяет целостность скачивания. [Релизы на GitHub](https://github.com/aNNiPAk/redmine-gitlab-mcp/releases)
 
 ## Проверка подключения
 
