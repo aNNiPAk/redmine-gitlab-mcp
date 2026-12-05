@@ -52,7 +52,7 @@ type ToolError struct {
 
 func (e *ToolError) Error() string { return e.Message }
 
-func toolErrorResult(err error) map[string]any {
+func toolErrorDetails(err error) *ToolError {
 	var problem *ToolError
 	if !errors.As(err, &problem) {
 		problem = &ToolError{Code: "operation_failed", Message: err.Error(), SuggestedAction: "Check the tool arguments and remote availability."}
@@ -65,9 +65,5 @@ func toolErrorResult(err error) map[string]any {
 			problem.SuggestedAction = "Start a new request if the result is still needed."
 		}
 	}
-	return map[string]any{
-		"isError": true,
-		"error":   problem,
-		"content": []any{map[string]any{"type": "text", "text": problem.Message}},
-	}
+	return problem
 }

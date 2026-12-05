@@ -21,7 +21,6 @@ func main() {
 	configPath := flag.String("config", api.DefaultConfigPath(), "Path to config.local.json")
 	doctor := flag.Bool("doctor", false, "Check Redmine and GitLab API connectivity")
 	ver := flag.Bool("version", false, "Print version")
-	sdk := flag.Bool("experimental-sdk", false, "Use the experimental official MCP Go SDK stdio server")
 	flag.Parse()
 	if *ver {
 		fmt.Println(version.Version)
@@ -60,11 +59,7 @@ func main() {
 	fmt.Fprintln(os.Stderr, "Redmine GitLab MCP", version.Version, "ready (stdio, read-only)")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *sdk {
-		e = server.RunSDK(ctx)
-	} else {
-		e = server.Serve(ctx, os.Stdin, os.Stdout)
-	}
+	e = server.Run(ctx)
 	if e != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "MCP:", e)
 		os.Exit(1)

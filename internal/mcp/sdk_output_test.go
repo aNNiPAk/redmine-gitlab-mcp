@@ -35,7 +35,7 @@ func TestSDKStdioSerializesToolReplyAndFrameError(t *testing.T) {
 		},
 	}}}
 	done := make(chan error, 1)
-	go func() { done <- server.ServeSDK(ctx, in, writer) }()
+	go func() { done <- server.Serve(ctx, in, writer) }()
 	lines := make(chan []byte, 4)
 	go func() {
 		defer close(lines)

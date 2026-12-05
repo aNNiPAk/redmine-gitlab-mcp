@@ -12,13 +12,13 @@ import (
 	official "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// RunSDK runs the opt-in SDK transport with the same tool definitions as Serve.
-func (s *Server) RunSDK(ctx context.Context) error {
-	return s.ServeSDK(ctx, os.Stdin, os.Stdout)
+// Run serves MCP over the process's stdin and stdout.
+func (s *Server) Run(ctx context.Context) error {
+	return s.Serve(ctx, os.Stdin, os.Stdout)
 }
 
-// ServeSDK runs the SDK using a newline-delimited bidirectional stream.
-func (s *Server) ServeSDK(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
+// Serve runs the SDK using a newline-delimited bidirectional stream.
+func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
 	writer := &sdkOutput{WriteCloser: out}
 	frames := &sdkFrames{input: in, reader: bufio.NewReaderSize(in, 64*1024), output: writer}
 	// Reserve one byte for the newline added to a final frame that ends at EOF.
@@ -84,12 +84,11 @@ func (s *Server) sdkServer() *official.Server {
 
 func (s *Server) sdkToolResult(tool Tool, value any, callErr error) (*official.CallToolResult, error) {
 	if callErr != nil {
-		failure, err := s.redactResult(toolErrorResult(callErr))
+		failure, err := s.redactResult(toolErrorDetails(callErr))
 		if err != nil {
 			return nil, &jsonrpc.Error{Code: -32603, Message: "Unable to encode tool error"}
 		}
-		data := failure.(map[string]any)["error"]
-		payload, err := json.Marshal(data)
+		payload, err := json.Marshal(failure)
 		if err != nil {
 			return nil, &jsonrpc.Error{Code: -32603, Message: "Unable to encode tool error"}
 		}

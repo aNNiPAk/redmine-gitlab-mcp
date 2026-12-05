@@ -8,6 +8,27 @@ import (
 	"sync"
 )
 
+const maxMessageBytes = 4 * 1024 * 1024
+
+func readMessage(reader *bufio.Reader) ([]byte, bool, error) {
+	var line []byte
+	oversized := false
+	for {
+		part, err := reader.ReadSlice('\n')
+		if !oversized {
+			if len(line)+len(part) > maxMessageBytes {
+				oversized = true
+				line = nil
+			} else {
+				line = append(line, part...)
+			}
+		}
+		if err != bufio.ErrBufferFull {
+			return line, oversized, err
+		}
+	}
+}
+
 // sdkOutput serializes the SDK's replies with errors produced while reading
 // frames. Closing the underlying stream must be able to interrupt a write.
 type sdkOutput struct {
@@ -43,19 +64,22 @@ func (r *sdkFrames) Read(p []byte) (int, error) {
 		}
 		r.eof = err == io.EOF
 		line = bytes.TrimSpace(line)
-		var problem map[string]any
+		var code int
+		var message string
 		switch {
 		case oversized:
-			problem = rpcError(-32600, "Request exceeds 4 MiB")
+			code, message = -32600, "Request exceeds 4 MiB"
 		case len(line) == 0:
 			continue
 		case !json.Valid(line):
-			problem = rpcError(-32700, "Parse error")
+			code, message = -32700, "Parse error"
 		default:
 			r.pending = append(line, '\n')
 			continue
 		}
-		if err := json.NewEncoder(r.output).Encode(response(nil, nil, problem)); err != nil {
+		failure := map[string]any{"jsonrpc": "2.0", "id": nil,
+			"error": map[string]any{"code": code, "message": message}}
+		if err := json.NewEncoder(r.output).Encode(failure); err != nil {
 			return 0, err
 		}
 	}

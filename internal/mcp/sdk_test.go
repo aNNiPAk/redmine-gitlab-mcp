@@ -39,7 +39,7 @@ func TestSDKStdioRecoversAfterFrameErrors(t *testing.T) {
 			})
 			defer unblock()
 			done := make(chan error, 1)
-			go func() { done <- (&Server{Version: "1.1.1"}).ServeSDK(ctx, in, out) }()
+			go func() { done <- (&Server{Version: "1.1.1"}).Serve(ctx, in, out) }()
 			request := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
 			if sample.legacy {
 				request = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
