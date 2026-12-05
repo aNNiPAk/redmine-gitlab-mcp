@@ -8,6 +8,38 @@ import (
 	"testing"
 )
 
+func TestInvalidToolArguments(t *testing.T) {
+	called := 0
+	s := Server{Tools: []Tool{{
+		Name: "test",
+		Schema: Schema([]string{"id"}, map[string]any{
+			"id":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+			"offset": map[string]any{"type": "integer", "minimum": 0},
+			"mode":   map[string]any{"type": "string", "enum": []string{"summary", "full"}},
+		}),
+		Handler: func(context.Context, map[string]any) (any, error) {
+			called++
+			return nil, nil
+		},
+	}}}
+	for _, args := range []string{
+		`{}`, `null`, `[]`, `{"id":1,"refesh":true}`, `{"id":1.5}`, `{"id":"1"}`,
+		`{"id":0}`, `{"id":101}`, `{"id":1,"offset":-1}`, `{"id":1,"mode":"invalid"}`,
+	} {
+		var out bytes.Buffer
+		input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test","arguments":` + args + `}}`
+		if err := s.Serve(context.Background(), strings.NewReader(input), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), `"code":-32602`) {
+			t.Errorf("arguments %s: %s", args, out.String())
+		}
+	}
+	if called != 0 {
+		t.Fatal("invalid arguments reached the handler")
+	}
+}
+
 func TestJSONRPCStdio(t *testing.T) {
 	s := Server{Version: "1.0.0", Tools: []Tool{{Name: "echo", Description: "echo", Schema: Schema([]string{"value"}, map[string]any{"value": Field("string", "value")}), Handler: func(_ context.Context, args map[string]any) (any, error) {
 		return map[string]any{"result": args["value"]}, nil

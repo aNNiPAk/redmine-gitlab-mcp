@@ -144,19 +144,25 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		var p struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
 		}
 		if e := json.Unmarshal(r.Params, &p); e != nil {
 			return nil, errReply(-32602, "Invalid tool arguments")
 		}
 		for _, t := range s.Tools {
 			if t.Name == p.Name {
-				if p.Arguments == nil {
-					p.Arguments = map[string]any{}
+				args := map[string]any{}
+				if len(p.Arguments) != 0 {
+					if e := json.Unmarshal(p.Arguments, &args); e != nil || args == nil {
+						return nil, errReply(-32602, "arguments must be an object")
+					}
+				}
+				if e := validateArguments(t.Schema, args); e != nil {
+					return nil, errReply(-32602, e.Error())
 				}
 				callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-				result, e := t.Handler(callCtx, p.Arguments)
+				result, e := t.Handler(callCtx, args)
 				cancel()
 				if e != nil {
 					return finish(map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": e.Error()}}})
@@ -173,6 +179,59 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 		return nil, errReply(-32601, "Method not found")
 	}
 }
+func validateArguments(schema, args map[string]any) error {
+	required, _ := schema["required"].([]string)
+	for _, name := range required {
+		if _, ok := args[name]; !ok {
+			return fmt.Errorf("missing argument %q", name)
+		}
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for name, value := range args {
+		field, ok := properties[name].(map[string]any)
+		if !ok {
+			if schema["additionalProperties"] == false {
+				return fmt.Errorf("unknown argument %q", name)
+			}
+			continue
+		}
+		switch field["type"] {
+		case "string":
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("%s must be a string", name)
+			}
+		case "boolean":
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("%s must be a boolean", name)
+			}
+		case "integer":
+			number, ok := value.(float64)
+			if !ok || number != float64(int(number)) {
+				return fmt.Errorf("%s must be an integer", name)
+			}
+			if minimum, ok := field["minimum"].(int); ok && number < float64(minimum) {
+				return fmt.Errorf("%s must be at least %d", name, minimum)
+			}
+			if maximum, ok := field["maximum"].(int); ok && number > float64(maximum) {
+				return fmt.Errorf("%s must be at most %d", name, maximum)
+			}
+		}
+		if values, ok := field["enum"].([]string); ok {
+			matched := false
+			for _, allowed := range values {
+				if value == allowed {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return fmt.Errorf("%s must be one of %s", name, strings.Join(values, ", "))
+			}
+		}
+	}
+	return nil
+}
+
 func Schema(required []string, fields map[string]any) map[string]any {
 	// Include additionalProperties:false so mistakes in tool arguments are visible.
 	properties := map[string]any{}

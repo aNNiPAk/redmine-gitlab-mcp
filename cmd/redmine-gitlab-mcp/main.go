@@ -60,8 +60,8 @@ func tool(name, desc string, required []string, props map[string]any, handler fu
 }
 func sField(desc string) any { return mcp.Field("string", desc) }
 func bField(desc string) any { return mcp.Field("boolean", desc) }
-func nField(desc string) any {
-	return map[string]any{"type": "integer", "minimum": 0, "description": desc}
+func nField(minimum int, desc string) map[string]any {
+	return map[string]any{"type": "integer", "minimum": minimum, "description": desc}
 }
 func positive(name string, a map[string]any, def int, required bool) (int, error) {
 	return mcp.Positive(name, a, def, required)
@@ -82,7 +82,7 @@ func checkLimit(n, maximum int) error {
 }
 func tools(s *projectcontext.Service) []mcp.Tool {
 	t := []mcp.Tool{}
-	t = append(t, tool("get_issue", "Read Redmine #ID, latest journal entries in summary; full mode pages all entries", []string{"id"}, map[string]any{"id": nField("Redmine issue ID"), "mode": sField("summary or full"), "journalOffset": nField("Full journal offset, default 0"), "journalLimit": nField("Full journal page size, default 30, max 100"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_issue", "Read Redmine #ID, latest journal entries in summary; full mode pages all entries", []string{"id"}, map[string]any{"id": nField(1, "Redmine issue ID"), "mode": map[string]any{"type": "string", "enum": []string{"summary", "full"}}, "journalOffset": nField(0, "Full journal offset, default 0"), "journalLimit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Full journal page size, default 30"}, "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		id, e := positive("id", a, 0, true)
 		if e != nil {
 			return nil, e
@@ -108,7 +108,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.Issue(ctx, id, mode, offset, limit, refresh)
 	}))
-	t = append(t, tool("get_issue_attachment", "Read text attachment from Redmine up to 512 KiB", []string{"id"}, map[string]any{"id": nField("Attachment numeric ID"), "offset": nField("Offset in Unicode code points, default 0. Continue with nextOffset.")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_issue_attachment", "Read text attachment from Redmine up to 512 KiB", []string{"id"}, map[string]any{"id": nField(1, "Attachment numeric ID"), "offset": nField(0, "Offset in Unicode code points, default 0. Continue with nextOffset.")}, func(ctx context.Context, a map[string]any) (any, error) {
 		id, e := positive("id", a, 0, true)
 		if e != nil {
 			return nil, e
@@ -119,7 +119,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.IssueAttachmentPage(ctx, id, offset)
 	}))
-	t = append(t, tool("get_merge_request", "Read MR !9999, theme!9999 or GitLab MR URL, summary/full; partial=true on noncritical API failure", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "mode": sField("summary or full"), "discussionPage": nField("Discussion page default 1"), "commitsPage": nField("Commits page default 1"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_merge_request", "Read MR !9999, theme!9999 or GitLab MR URL, summary/full; partial=true on noncritical API failure", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "mode": map[string]any{"type": "string", "enum": []string{"summary", "full"}}, "discussionPage": nField(1, "Discussion page default 1"), "commitsPage": nField(1, "Commits page default 1"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
@@ -142,7 +142,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.MergeRequest(ctx, ref, mode, dp, cp, r)
 	}))
-	t = append(t, tool("get_mr_review", "Read MR review, unresolved discussions, linkedDiscussions, commitReferences; paginate with nextOffset", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "offset": nField("Review offset"), "limit": nField("Page size default 20, max 50"), "includeResolved": bField("Include resolved discussions"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_mr_review", "Read MR review, unresolved discussions, linkedDiscussions, commitReferences; paginate with nextOffset", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "offset": nField(0, "Review offset"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Page size default 20"}, "includeResolved": bField("Include resolved discussions"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
@@ -179,7 +179,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.Discussion(ctx, ref, r)
 	}))
-	t = append(t, tool("find_related_merge_requests", "Bounded search GitLab MR titles/descriptions referencing Redmine issue", []string{"issueId"}, map[string]any{"issueId": nField("Redmine issue ID"), "project": sField("Optional GitLab project alias"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("find_related_merge_requests", "Bounded search GitLab MR titles/descriptions referencing Redmine issue", []string{"issueId"}, map[string]any{"issueId": nField(1, "Redmine issue ID"), "project": sField("Optional GitLab project alias"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		id, e := positive("issueId", a, 0, true)
 		if e != nil {
 			return nil, e
@@ -194,7 +194,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.FindRelated(ctx, id, project, r)
 	}))
-	t = append(t, tool("get_merge_request_diff", "Read MR diff with optional path filter and 16000-character chunks", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "path": sField("Optional file path"), "offset": nField("Diff text offset")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_merge_request_diff", "Read MR diff with optional path filter and 16000-character chunks", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "path": sField("Optional file path"), "offset": nField(0, "Diff text offset")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
@@ -209,7 +209,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.MRDiff(ctx, ref, path, offset)
 	}))
-	t = append(t, tool("get_commit_diff", "Get a commit diff by SHA, optionally project or reference, path, summary/full, chunk offset", []string{"sha"}, map[string]any{"sha": sField("7-40 hex SHA"), "project": sField("Project alias or ID"), "reference": sField("MR reference instead of project"), "path": sField("Optional file path"), "mode": sField("summary or full"), "offset": nField("Chunk offset"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_commit_diff", "Get a commit diff by SHA, optionally project or reference, path, summary/full, chunk offset", []string{"sha"}, map[string]any{"sha": sField("7-40 hex SHA"), "project": sField("Project alias or ID"), "reference": sField("MR reference instead of project"), "path": sField("Optional file path"), "mode": map[string]any{"type": "string", "enum": []string{"summary", "full"}}, "offset": nField(0, "Chunk offset"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		sha, e := stringField("sha", a, true)
 		if e != nil {
 			return nil, e
@@ -240,7 +240,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.CommitDiff(ctx, sha, project, ref, path, mode, offset, r)
 	}))
-	t = append(t, tool("compare_commits", "Compare two commit SHAs; straight=true means from..to", []string{"from", "to"}, map[string]any{"from": sField("7-40 hex SHA"), "to": sField("7-40 hex SHA"), "project": sField("Project alias or ID"), "reference": sField("MR reference instead of project"), "path": sField("Optional file path"), "straight": bField("Default true; false uses merge-base"), "mode": sField("summary or full"), "offset": nField("Chunk offset"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("compare_commits", "Compare two commit SHAs; straight=true means from..to", []string{"from", "to"}, map[string]any{"from": sField("7-40 hex SHA"), "to": sField("7-40 hex SHA"), "project": sField("Project alias or ID"), "reference": sField("MR reference instead of project"), "path": sField("Optional file path"), "straight": bField("Default true; false uses merge-base"), "mode": map[string]any{"type": "string", "enum": []string{"summary", "full"}}, "offset": nField(0, "Chunk offset"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		from, e := stringField("from", a, true)
 		if e != nil {
 			return nil, e
@@ -279,7 +279,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.Compare(ctx, from, to, project, ref, path, straight, mode, offset, r)
 	}))
-	t = append(t, tool("get_pipeline_jobs", "List jobs for a GitLab pipeline ID", []string{"reference", "pipelineId"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "pipelineId": nField("Pipeline numeric ID"), "page": nField("Page default 1")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_pipeline_jobs", "List jobs for a GitLab pipeline ID", []string{"reference", "pipelineId"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "pipelineId": nField(1, "Pipeline numeric ID"), "page": nField(1, "Page default 1")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
@@ -294,7 +294,7 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.PipelineJobs(ctx, ref, id, p)
 	}))
-	t = append(t, tool("get_job_trace", "Read GitLab CI job log 16000 characters per call (max 16 MiB)", []string{"reference", "jobId"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "jobId": nField("CI job numeric ID"), "offset": nField("Trace chunk offset")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_job_trace", "Read GitLab CI job log 16000 characters per call (max 16 MiB)", []string{"reference", "jobId"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "jobId": nField(1, "CI job numeric ID"), "offset": nField(0, "Trace chunk offset")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)
 		if e != nil {
 			return nil, e
