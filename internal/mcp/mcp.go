@@ -315,15 +315,8 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 		}
 		for _, t := range s.Tools {
 			if t.Name == p.Name {
-				args := map[string]any{}
-				if len(p.Arguments) != 0 {
-					decoder := json.NewDecoder(bytes.NewReader(p.Arguments))
-					decoder.UseNumber()
-					if e := decoder.Decode(&args); e != nil || args == nil {
-						return nil, errReply(-32602, "arguments must be an object")
-					}
-				}
-				if e := validateArguments(t.Schema, args); e != nil {
+				args, e := decodeArguments(t.Schema, p.Arguments)
+				if e != nil {
 					return nil, errReply(-32602, e.Error())
 				}
 				timeout := t.Timeout
@@ -360,6 +353,18 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 		return nil, errReply(-32601, "Method not found")
 	}
 }
+func decodeArguments(schema map[string]any, raw json.RawMessage) (map[string]any, error) {
+	args := map[string]any{}
+	if len(raw) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&args); err != nil || args == nil {
+			return nil, fmt.Errorf("arguments must be an object")
+		}
+	}
+	return args, validateArguments(schema, args)
+}
+
 func validateArguments(schema, args map[string]any) error {
 	required, _ := schema["required"].([]string)
 	for _, name := range required {
