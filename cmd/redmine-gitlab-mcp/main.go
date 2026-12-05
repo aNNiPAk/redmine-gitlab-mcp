@@ -13,7 +13,6 @@ import (
 	projectcontext "redmine-gitlab-mcp/internal/context"
 	"redmine-gitlab-mcp/internal/mcp"
 	"redmine-gitlab-mcp/internal/version"
-	"runtime"
 	"strings"
 	"syscall"
 )
@@ -39,7 +38,7 @@ func main() {
 		}
 	}
 	service := projectcontext.New(cfg)
-	if stat, err := os.Stat(*configPath); err == nil && runtime.GOOS != "windows" && stat.Mode().Perm()&0077 != 0 {
+	if configMayExposeSecrets(*configPath) {
 		fmt.Fprintln(os.Stderr, "WARNING: configuration permissions allow access by other users")
 	}
 	redact := cfg.Redactor()
