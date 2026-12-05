@@ -15,12 +15,16 @@ import (
 	official "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestSDKStdioDiscoveryAndFrameErrors(t *testing.T) {
+func TestSDKStdioRecoversAfterFrameErrors(t *testing.T) {
 	for _, sample := range []struct {
 		name, invalid string
+		code          int
+		legacy        bool
 	}{
-		{"invalid-json", "{bad"},
-		{"oversized", `{"jsonrpc":"2.0","method":"ping","params":{"padding":"` + strings.Repeat("x", maxMessageBytes) + `"}}`},
+		{"invalid-json-modern", "{bad", -32700, false},
+		{"oversized-modern", strings.Repeat("x", maxMessageBytes+1), -32600, false},
+		{"invalid-json-legacy", "{bad", -32700, true},
+		{"oversized-legacy", strings.Repeat("x", maxMessageBytes+1), -32600, true},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -36,7 +40,10 @@ func TestSDKStdioDiscoveryAndFrameErrors(t *testing.T) {
 			defer unblock()
 			done := make(chan error, 1)
 			go func() { done <- (&Server{Version: "1.1.1"}).ServeSDK(ctx, in, out) }()
-			const request = `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+			request := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+			if sample.legacy {
+				request = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+			}
 			if _, err := fmt.Fprintln(input, request); err != nil {
 				t.Fatal(err)
 			}
@@ -47,18 +54,60 @@ func TestSDKStdioDiscoveryAndFrameErrors(t *testing.T) {
 			}
 			var reply struct {
 				Result struct {
-					ResultType, CacheScope string
-					SupportedVersions      []string
+					ResultType, CacheScope, ProtocolVersion string
+					SupportedVersions                       []string
 				}
 			}
-			if err := json.Unmarshal(line, &reply); err != nil || reply.Result.ResultType != "complete" ||
-				reply.Result.CacheScope != "private" || len(reply.Result.SupportedVersions) != 5 {
-				t.Fatalf("modern discovery: %s (%v)", line, err)
+			if err := json.Unmarshal(line, &reply); err != nil {
+				t.Fatal(err)
 			}
-			_, _ = fmt.Fprintln(input, sample.invalid)
+			if sample.legacy {
+				if reply.Result.ProtocolVersion != "2025-06-18" {
+					t.Fatalf("legacy initialize: %s", line)
+				}
+				if _, err := fmt.Fprintln(input, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); err != nil {
+					t.Fatal(err)
+				}
+			} else if reply.Result.ResultType != "complete" || reply.Result.CacheScope != "private" || len(reply.Result.SupportedVersions) != 5 {
+				t.Fatalf("modern discovery: %s", line)
+			}
+			for offset := 0; offset < len(sample.invalid); offset += 4096 {
+				if _, err := io.WriteString(input, sample.invalid[offset:min(offset+4096, len(sample.invalid))]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := fmt.Fprintln(input); err != nil {
+				t.Fatal(err)
+			}
+			line, err = stream.ReadBytes('\n')
+			var failure struct {
+				ID    json.RawMessage
+				Error struct{ Code int }
+			}
+			if err != nil || json.Unmarshal(line, &failure) != nil || failure.Error.Code != sample.code || string(failure.ID) != "null" {
+				t.Fatalf("frame error: %s (%v)", line, err)
+			}
+			probe := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+			if sample.legacy {
+				probe = `{"jsonrpc":"2.0","id":2,"method":"ping"}`
+			}
+			if _, err := fmt.Fprintln(input, "   "); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fmt.Fprintln(input, probe); err != nil {
+				t.Fatal(err)
+			}
+			line, err = stream.ReadBytes('\n')
+			var recovered struct {
+				ID     int
+				Result json.RawMessage
+			}
+			if err != nil || json.Unmarshal(line, &recovered) != nil || recovered.ID != 2 || len(recovered.Result) == 0 {
+				t.Fatalf("request after recovery: %s (%v)", line, err)
+			}
 			_ = input.Close()
-			if err := <-done; err == nil || ctx.Err() != nil {
-				t.Fatalf("expected SDK to close the stream with a frame error, got %v (context: %v)", err, ctx.Err())
+			if err := <-done; err != nil || ctx.Err() != nil {
+				t.Fatalf("SDK stream shutdown: %v (context: %v)", err, ctx.Err())
 			}
 		})
 	}

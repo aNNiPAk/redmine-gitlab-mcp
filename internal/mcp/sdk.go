@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -18,7 +19,10 @@ func (s *Server) RunSDK(ctx context.Context) error {
 
 // ServeSDK runs the SDK using a newline-delimited bidirectional stream.
 func (s *Server) ServeSDK(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
-	return s.sdkServer().Run(ctx, &official.IOTransport{Reader: in, Writer: out, MaxLineLength: maxMessageBytes})
+	writer := &sdkOutput{WriteCloser: out}
+	frames := &sdkFrames{input: in, reader: bufio.NewReaderSize(in, 64*1024), output: writer}
+	// Reserve one byte for the newline added to a final frame that ends at EOF.
+	return s.sdkServer().Run(ctx, &official.IOTransport{Reader: frames, Writer: writer, MaxLineLength: maxMessageBytes + 1})
 }
 
 func (s *Server) sdkServer() *official.Server {
