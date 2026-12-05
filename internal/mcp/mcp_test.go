@@ -110,18 +110,24 @@ func TestJSONRPCStdio(t *testing.T) {
 	if len(tools) != 1 {
 		t.Fatal("missing tools")
 	}
-	if e := json.Unmarshal([]byte(lines[2]), &r); e != nil {
-		t.Fatal(e)
-	}
-	content := r["result"].(map[string]any)["content"].([]any)
-	if !strings.Contains(content[0].(map[string]any)["text"].(string), "привет") {
-		t.Fatal("missing echo content")
-	}
-	if e := json.Unmarshal([]byte(lines[3]), &r); e != nil {
-		t.Fatal(e)
-	}
-	if r["error"] == nil {
-		t.Fatal("unknown tool didn't error")
+	for _, line := range lines[2:] {
+		var reply map[string]any
+		if err := json.Unmarshal([]byte(line), &reply); err != nil {
+			t.Fatal(err)
+		}
+		switch reply["id"] {
+		case float64(3):
+			content := reply["result"].(map[string]any)["content"].([]any)
+			if !strings.Contains(content[0].(map[string]any)["text"].(string), "привет") {
+				t.Fatal("missing echo content")
+			}
+		case float64(4):
+			if reply["error"] == nil {
+				t.Fatal("unknown tool didn't error")
+			}
+		default:
+			t.Fatalf("unexpected reply: %v", reply)
+		}
 	}
 }
 

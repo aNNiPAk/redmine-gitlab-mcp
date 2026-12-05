@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/signal"
 	"redmine-gitlab-mcp/internal/api"
 	projectcontext "redmine-gitlab-mcp/internal/context"
 	"redmine-gitlab-mcp/internal/mcp"
 	"redmine-gitlab-mcp/internal/version"
 	"strings"
+	"syscall"
 )
 
 func main() {
@@ -50,7 +52,9 @@ func main() {
 	}
 	server := &mcp.Server{Version: version.Version, Tools: tools(service)}
 	fmt.Fprintln(os.Stderr, "Redmine GitLab MCP", version.Version, "ready (stdio, read-only)")
-	if e = server.Serve(context.Background(), os.Stdin, os.Stdout); e != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if e = server.Serve(ctx, os.Stdin, os.Stdout); e != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "MCP:", e)
 		os.Exit(1)
 	}

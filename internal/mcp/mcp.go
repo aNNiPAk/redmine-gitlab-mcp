@@ -20,8 +20,9 @@ type Tool struct {
 	Handler           func(context.Context, map[string]any) (any, error)
 }
 type Server struct {
-	Tools   []Tool
-	Version string
+	Tools         []Tool
+	Version       string
+	MaxConcurrent int
 }
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -86,51 +87,146 @@ func decodeRequest(line []byte) (request, map[string]any) {
 }
 
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	reader := bufio.NewReaderSize(in, 64*1024)
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	type incoming struct {
+		req     request
+		problem map[string]any
+		err     error
+	}
+	input := make(chan incoming)
+	go func() {
+		defer close(input)
+		reader := bufio.NewReaderSize(in, 64*1024)
+		for {
+			line, oversized, err := readMessage(reader)
+			line = bytes.TrimSpace(line)
+			if len(line) > 0 || oversized || (err != nil && err != io.EOF) {
+				var msg incoming
+				switch {
+				case err != nil && err != io.EOF:
+					msg.err = err
+				case oversized:
+					msg.problem = rpcError(-32600, "Request exceeds 4 MiB")
+				default:
+					msg.req, msg.problem = decodeRequest(line)
+				}
+				select {
+				case input <- msg:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	maxCalls := s.MaxConcurrent
+	if maxCalls <= 0 {
+		maxCalls = 4
+	}
+	type outcome struct {
+		id              json.RawMessage
+		key             string
+		result, problem any
+	}
+	type call struct {
+		cancel    context.CancelFunc
+		cancelled bool
+	}
+	done := make(chan outcome, maxCalls)
+	active := make(map[string]call)
 	writer := bufio.NewWriter(out)
-	defer writer.Flush()
-	for {
-		line, oversized, e := readMessage(reader)
-		if e != nil && e != io.EOF {
-			return e
-		}
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 && !oversized {
-			if e == io.EOF {
-				return nil
-			}
-			continue
-		}
-		req, invalid := decodeRequest(line)
-		if oversized {
-			invalid = rpcError(-32600, "Request exceeds 4 MiB")
-		}
-		if req.Method != "" && len(req.ID) == 0 {
-			if e == io.EOF {
-				return nil
-			}
-			continue
-		}
-		var result, problem any
-		if invalid != nil {
-			problem = invalid
-		} else {
-			result, problem = s.dispatch(ctx, req)
-		}
-		encoded, encErr := json.Marshal(response(req.ID, result, problem))
+	write := func(id json.RawMessage, result, problem any) error {
+		encoded, encErr := json.Marshal(response(id, result, problem))
 		if encErr != nil {
 			return encErr
 		}
 		if _, err := writer.Write(append(encoded, '\n')); err != nil {
 			return err
 		}
-		if err := writer.Flush(); err != nil {
-			return err
+		return writer.Flush()
+	}
+	defer func() {
+		stop()
+		for range active {
+			<-done
 		}
-		if e == io.EOF {
-			return nil
+	}()
+	for input != nil || len(active) > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case reply := <-done:
+			entry := active[reply.key]
+			entry.cancel()
+			delete(active, reply.key)
+			if !entry.cancelled {
+				if err := write(reply.id, reply.result, reply.problem); err != nil {
+					return err
+				}
+			}
+		case msg, open := <-input:
+			if !open {
+				input = nil
+				continue
+			}
+			if msg.err != nil {
+				return msg.err
+			}
+			req := msg.req
+			if req.Method != "" && len(req.ID) == 0 {
+				if msg.problem == nil && req.Method == "notifications/cancelled" {
+					var params struct {
+						RequestID json.RawMessage `json:"requestId"`
+					}
+					if json.Unmarshal(req.Params, &params) == nil {
+						key := requestKey(params.RequestID)
+						if entry, ok := active[key]; ok {
+							entry.cancelled = true
+							active[key] = entry
+							entry.cancel()
+						}
+					}
+				}
+				continue
+			}
+			var result, problem any
+			if msg.problem != nil {
+				problem = msg.problem
+			} else if key := requestKey(req.ID); active[key].cancel != nil {
+				if err := write(nil, nil, rpcError(-32600, "Duplicate active request ID")); err != nil {
+					return err
+				}
+				continue
+			} else if req.Method != "tools/call" {
+				result, problem = s.dispatch(ctx, req)
+			} else if len(active) >= maxCalls {
+				problem = rpcError(-32000, "Server busy")
+			} else {
+				callCtx, cancel := context.WithCancel(ctx)
+				active[key] = call{cancel: cancel}
+				go func() {
+					result, problem := s.dispatch(callCtx, req)
+					done <- outcome{id: req.ID, key: key, result: result, problem: problem}
+				}()
+				continue
+			}
+			if err := write(req.ID, result, problem); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
+}
+
+func requestKey(id json.RawMessage) string {
+	var value string
+	if len(id) > 0 && id[0] == '"' && json.Unmarshal(id, &value) == nil {
+		return "string:" + value
+	}
+	return "raw:" + string(id)
 }
 func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 	errReply := rpcError
