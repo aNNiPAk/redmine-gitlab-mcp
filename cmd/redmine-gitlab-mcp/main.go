@@ -309,5 +309,5 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.JobTrace(ctx, ref, id, offset)
 	}))
-	return t
+	return append(t, pipelineTools(s)...)
 }
