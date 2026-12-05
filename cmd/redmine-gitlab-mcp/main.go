@@ -59,7 +59,8 @@ func main() {
 	fmt.Fprintln(os.Stderr, "Redmine GitLab MCP", version.Version, "ready (stdio, read-only)")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if e = server.Serve(ctx, os.Stdin, os.Stdout); e != nil && ctx.Err() == nil {
+	e = server.Run(ctx)
+	if e != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "MCP:", e)
 		os.Exit(1)
 	}

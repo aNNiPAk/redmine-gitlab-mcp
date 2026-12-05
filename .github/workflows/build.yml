@@ -82,16 +82,43 @@ jobs:
           cat > "$config" <<'JSON'
           {"redmineUrl":"http://127.0.0.1:1","redmineApiKey":"test","gitlabUrl":"http://127.0.0.1:1","gitlabToken":"test","gitlabProject":"dev/server"}
           JSON
-          ./dist/package/redmine-gitlab-mcp --config "$config" <<'JSON' | jq -es --arg version "$version" '
-            length == 2 and
-            (.[0] | .id == 1 and .result.protocolVersion == "2025-06-18" and .result.serverInfo.version == $version) and
-            (.[1] | .id == 2 and any(.result.tools[]; .name == "get_issue")) and
-            all(.[]; .jsonrpc == "2.0" and (has("error") | not))
-          '
-          {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}
-          {"jsonrpc":"2.0","method":"notifications/initialized"}
-          {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-          JSON
+          timeout 20s python3 - "$version" "$config" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          version, config = sys.argv[1:]
+          with subprocess.Popen(
+              ["./dist/package/redmine-gitlab-mcp", "--config", config],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+          ) as server:
+              def send(method, request_id=None, params=None):
+                  message = {"jsonrpc": "2.0", "method": method}
+                  if request_id is not None:
+                      message["id"] = request_id
+                  if params is not None:
+                      message["params"] = params
+                  server.stdin.write(json.dumps(message) + "\n")
+                  server.stdin.flush()
+                  if request_id is None:
+                      return
+                  response = json.loads(server.stdout.readline())
+                  assert response["jsonrpc"] == "2.0" and response["id"] == request_id, response
+                  return response["result"]
+
+              hello = send("initialize", 1, {
+                  "protocolVersion": "2025-06-18",
+                  "capabilities": {},
+                  "clientInfo": {"name": "smoke", "version": "1"},
+              })
+              assert hello["protocolVersion"] == "2025-06-18", hello
+              assert hello["serverInfo"]["version"] == version, hello
+              send("notifications/initialized")
+              tools = send("tools/list", 2)
+              assert any(tool["name"] == "get_issue" for tool in tools["tools"]), tools
+              server.stdin.close()
+              assert server.wait(timeout=5) == 0
+          PY
 
           cp README.md dist/package/
           cd dist

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"redmine-gitlab-mcp/internal/api"
 	projectcontext "redmine-gitlab-mcp/internal/context"
@@ -114,8 +117,14 @@ func replayScenario(t *testing.T, sample agentScenario) {
 				call.Args[key] = resolved
 			}
 		}
-		rawCall, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": i + 1, "method": "tools/call",
-			"params": map[string]any{"name": call.Tool, "arguments": call.Args}})
+		params := map[string]any{"name": call.Tool, "arguments": call.Args}
+		if call.Cancel {
+			params["_meta"] = map[string]any{
+				"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+				"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+			}
+		}
+		rawCall, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": i + 1, "method": "tools/call", "params": params})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,20 +133,28 @@ func replayScenario(t *testing.T, sample agentScenario) {
 			observations = append(observations, map[string]any{"status": "cancelled", "jobId": call.Args["jobId"]})
 			continue
 		}
-		var output bytes.Buffer
-		if err := s.Serve(context.Background(), bytes.NewReader(rawCall), &output); err != nil {
-			t.Fatal(err)
-		}
-		responseBytes += output.Len()
+		output := sdkReplayCall(t, s, rawCall)
+		responseBytes += len(output)
 		var reply struct {
 			Result map[string]any
 			Error  any
 		}
-		if err := json.Unmarshal(output.Bytes(), &reply); err != nil || reply.Error != nil || reply.Result == nil {
-			t.Fatalf("%s failed at protocol level: %s (%v)", call.Tool, output.String(), err)
+		if err := json.Unmarshal(output, &reply); err != nil || reply.Error != nil || reply.Result == nil {
+			t.Fatalf("%s failed at protocol level: %s (%v)", call.Tool, output, err)
 		}
 		value := reply.Result["structuredContent"]
+		if value != nil {
+			checkReplayOutputSchema(t, call.Tool, value)
+		}
 		if value == nil {
+			if meta, ok := reply.Result["_meta"].(map[string]any); ok {
+				if details, exists := meta["io.redmine-gitlab-mcp/error"]; exists {
+					if _, duplicated := reply.Result["error"]; duplicated {
+						t.Fatal("SDK duplicated application error details outside _meta")
+					}
+					reply.Result["error"] = details
+				}
+			}
 			value = reply.Result
 		}
 		for pointer, expected := range call.Check {
@@ -174,6 +191,25 @@ func replayScenario(t *testing.T, sample agentScenario) {
 		t.Fatalf("wrong final claims: %s, expected %v", encoded, sample.Answer)
 	}
 	t.Logf("success=true tool_calls=%d response_bytes=%d", len(sample.Calls), responseBytes)
+}
+
+func checkReplayOutputSchema(t *testing.T, name string, value any) {
+	t.Helper()
+	definition, err := json.Marshal(outputSchema(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(definition, &schema); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatalf("%s output schema: %v", name, err)
+	}
+	if err := resolved.Validate(value); err != nil {
+		t.Fatalf("%s structuredContent does not match outputSchema: %v", name, err)
+	}
 }
 
 func evalPointer(value any, pointer string) (any, bool) {
@@ -253,6 +289,53 @@ func replayAnswer(id string, observations []any, files int) map[string]any {
 	}
 }
 
+const replayInitialize = `{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"eval","version":"1"}}}`
+const replayInitialized = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+
+func sdkReplayCall(t *testing.T, server *mcp.Server, call []byte) []byte {
+	t.Helper()
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	in, client := io.Pipe()
+	replies, out := io.Pipe()
+	defer replies.Close()
+	defer client.Close()
+	unblock := context.AfterFunc(ctx, func() {
+		_ = client.Close()
+		_ = replies.Close()
+	})
+	defer unblock()
+	finished := make(chan error, 1)
+	go func() { finished <- server.Serve(ctx, in, out) }()
+	if _, err := fmt.Fprintln(client, replayInitialize); err != nil {
+		t.Fatal(err)
+	}
+	stream := bufio.NewReader(replies)
+	hello, err := stream.ReadBytes('\n')
+	if err != nil || !bytes.Contains(hello, []byte(`"protocolVersion":"2025-06-18"`)) {
+		t.Fatalf("SDK initialize: %s (%v)", hello, err)
+	}
+	if _, err := fmt.Fprintln(client, replayInitialized); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(client, string(call)); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := stream.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+type replayWriter struct{ io.Writer }
+
+func (replayWriter) Close() error { return nil }
+
 func cancelReplay(t *testing.T, server *mcp.Server, call string, id int, started, interrupted <-chan struct{}) {
 	t.Helper()
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -262,21 +345,27 @@ func cancelReplay(t *testing.T, server *mcp.Server, call string, id int, started
 	defer input.Close()
 	var output bytes.Buffer
 	finished := make(chan error, 1)
-	go func() { finished <- server.Serve(ctx, reader, &output) }()
+	go func() { finished <- server.Serve(ctx, reader, replayWriter{&output}) }()
 	_, _ = fmt.Fprintln(input, call)
 	select {
 	case <-started:
 	case <-ctx.Done():
 		t.Fatal("download did not start")
 	}
-	_, _ = fmt.Fprintf(input, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":%d}}\n", id)
-	_ = input.Close()
+	if _, err := fmt.Fprintf(input, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":%d}}\n", id); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-interrupted:
 	case <-ctx.Done():
 		t.Fatal("HTTP request was not interrupted")
 	}
-	if err := <-finished; err != nil || output.Len() != 0 {
+	if ctx.Err() != nil {
+		t.Fatal("HTTP request only stopped at the test deadline")
+	}
+	_ = input.Close()
+	err := <-finished
+	if err != nil || output.Len() != 0 {
 		t.Fatalf("cancelled call sent a reply: %s (%v)", output.String(), err)
 	}
 }
