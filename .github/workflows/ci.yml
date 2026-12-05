@@ -53,9 +53,9 @@ jobs:
         shell: pwsh
         run: .\tests\install-online.ps1
       - name: Check client registration and updates
-        shell: powershell
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           go build -o dist/redmine-gitlab-mcp.exe ./cmd/redmine-gitlab-mcp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\tests\install.ps1 -Binary dist/redmine-gitlab-mcp.exe
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/install.ps1 -Binary dist/redmine-gitlab-mcp.exe
