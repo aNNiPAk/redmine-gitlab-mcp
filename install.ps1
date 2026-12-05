@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $Client) {
     Write-Host 'Choose an MCP client:'
-    Write-Host '  1. VS Code Chat / GitHub Copilot CLI (Copilot Global)'
+    Write-Host '  1. VS Code Chat / GitHub Copilot CLI (Copilot Global; separate from .vscode/mcp.json)'
     Write-Host '  2. OpenCode (global)'
     Write-Host '  3. Pi (global, built-in MCP)'
     Write-Host '  4. Zed (global)'
