@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 )
@@ -39,39 +38,84 @@ func response(id json.RawMessage, result any, problem any) map[string]any {
 	}
 	return r
 }
+
+const maxMessageBytes = 4 * 1024 * 1024
+
+func readMessage(reader *bufio.Reader) ([]byte, bool, error) {
+	var line []byte
+	oversized := false
+	for {
+		part, err := reader.ReadSlice('\n')
+		if !oversized {
+			if len(line)+len(part) > maxMessageBytes {
+				oversized = true
+				line = nil
+			} else {
+				line = append(line, part...)
+			}
+		}
+		if err != bufio.ErrBufferFull {
+			return line, oversized, err
+		}
+	}
+}
+
+func rpcError(code int, message string) map[string]any {
+	return map[string]any{"code": code, "message": message}
+}
+
+func decodeRequest(line []byte) (request, map[string]any) {
+	var req request
+	if !json.Valid(line) {
+		return req, rpcError(-32700, "Parse error")
+	}
+	if line[0] != '{' || json.Unmarshal(line, &req) != nil || req.JSONRPC != "2.0" || req.Method == "" {
+		return request{}, rpcError(-32600, "Invalid Request")
+	}
+	if len(req.ID) > 0 {
+		first := req.ID[0]
+		if first != '"' && first != '-' && (first < '0' || first > '9') && string(req.ID) != "null" {
+			return request{}, rpcError(-32600, "Invalid Request ID")
+		}
+	}
+	if len(req.Params) > 0 && req.Params[0] != '{' {
+		return req, rpcError(-32602, "params must be an object")
+	}
+	return req, nil
+}
+
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 64*1024)
 	writer := bufio.NewWriter(out)
 	defer writer.Flush()
 	for {
-		line, e := reader.ReadBytes('\n')
+		line, oversized, e := readMessage(reader)
 		if e != nil && e != io.EOF {
 			return e
 		}
-		if len(bytes.TrimSpace(line)) == 0 {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 && !oversized {
 			if e == io.EOF {
 				return nil
 			}
 			continue
 		}
-		if len(line) > 4*1024*1024 {
-			return fmt.Errorf("MCP запрос превышает 4 MiB")
+		req, invalid := decodeRequest(line)
+		if oversized {
+			invalid = rpcError(-32600, "Request exceeds 4 MiB")
 		}
-		var req request
-		if err := json.Unmarshal(bytes.TrimSpace(line), &req); err != nil {
-			fmt.Fprintln(os.Stderr, "MCP: invalid JSON-RPC input")
+		if req.Method != "" && len(req.ID) == 0 {
 			if e == io.EOF {
 				return nil
 			}
 			continue
 		}
-		if len(req.ID) == 0 || bytes.Equal(req.ID, []byte("null")) {
-			if e == io.EOF {
-				return nil
-			}
-			continue
+		var result, problem any
+		if invalid != nil {
+			problem = invalid
+		} else {
+			result, problem = s.dispatch(ctx, req)
 		}
-		result, problem := s.dispatch(ctx, req)
 		encoded, encErr := json.Marshal(response(req.ID, result, problem))
 		if encErr != nil {
 			return encErr
@@ -88,7 +132,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 }
 func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
-	errReply := func(code int, message string) any { return map[string]any{"code": code, "message": message} }
+	errReply := rpcError
 	// The 2026-07-28 MCP revision is stateless: version and capabilities
 	// travel in request _meta. Older clients use initialize instead.
 	var params struct {

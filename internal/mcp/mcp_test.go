@@ -8,6 +8,48 @@ import (
 	"testing"
 )
 
+func TestInvalidRequestsAndRecovery(t *testing.T) {
+	input := "\n{\n" +
+		"{\"jsonrpc\":\"1.0\",\"method\":\"ping\",\"id\":1}\n" +
+		"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":true}\n" +
+		"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":2,\"params\":42}\n" +
+		"{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}\n" +
+		strings.Repeat("x", maxMessageBytes+1) + "\n" +
+		"{\"jsonrpc\":\"2.0\",\"method\":\"unknown\",\"id\":3}\n" +
+		"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":4}"
+	var out bytes.Buffer
+	if err := (&Server{}).Serve(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(&out)
+	for _, code := range []int{-32700, -32600, -32600, -32602, -32600, -32601, 0} {
+		var reply struct {
+			ID    json.RawMessage
+			Error struct{ Code int }
+		}
+		if err := decoder.Decode(&reply); err != nil || reply.Error.Code != code {
+			t.Fatalf("want code %d, got %+v (%v)", code, reply, err)
+		}
+		if (code == -32700 || code == -32600) && string(reply.ID) != "null" {
+			t.Fatalf("invalid request must have null response ID: %s", reply.ID)
+		}
+	}
+	if decoder.More() {
+		t.Fatal("unexpected response")
+	}
+}
+
+func FuzzDecodeRequest(f *testing.F) {
+	f.Add(`{"jsonrpc":"2.0","method":"ping","id":1}`)
+	f.Add("{")
+	f.Fuzz(func(t *testing.T, input string) {
+		req, problem := decodeRequest([]byte(strings.TrimSpace(input)))
+		if problem == nil && (req.JSONRPC != "2.0" || req.Method == "") {
+			t.Fatalf("accepted invalid request: %+v", req)
+		}
+	})
+}
+
 func TestInvalidToolArguments(t *testing.T) {
 	called := 0
 	s := Server{Tools: []Tool{{
