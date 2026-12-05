@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,7 @@ func TestInvalidToolArguments(t *testing.T) {
 	for _, args := range []string{
 		`{}`, `null`, `[]`, `{"id":1,"refesh":true}`, `{"id":1.5}`, `{"id":"1"}`,
 		`{"id":0}`, `{"id":101}`, `{"id":1,"offset":-1}`, `{"id":1,"mode":"invalid"}`,
+		`{"id":1.00000000000000001}`, `{"id":1e999999999}`,
 	} {
 		var out bytes.Buffer
 		input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test","arguments":` + args + `}}`
@@ -79,6 +81,10 @@ func TestInvalidToolArguments(t *testing.T) {
 	}
 	if called != 0 {
 		t.Fatal("invalid arguments reached the handler")
+	}
+	const input = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test","arguments":{"id":1.0e1}}}`
+	if err := s.Serve(context.Background(), strings.NewReader(input), io.Discard); err != nil || called != 1 {
+		t.Fatalf("integral exponent rejected: %v", err)
 	}
 }
 

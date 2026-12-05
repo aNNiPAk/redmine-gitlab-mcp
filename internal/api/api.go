@@ -414,6 +414,9 @@ func (s *Service) GLPage(ctx context.Context, rel string, page, perPage int, fre
 		}
 	} else if _, exists := h[http.CanonicalHeaderKey("X-Next-Page")]; !exists && len(a) == perPage {
 		next = page + 1
+		if next <= page {
+			return Page{}, fmt.Errorf("GitLab page number overflow")
+		}
 	}
 	return Page{Items: Objects(a), Next: next}, nil
 }

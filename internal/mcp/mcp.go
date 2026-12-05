@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -236,6 +238,9 @@ func requestKey(id json.RawMessage) string {
 	if len(id) > 0 && id[0] == '"' && json.Unmarshal(id, &value) == nil {
 		return "string:" + value
 	}
+	if n, ok := exactInteger(json.Number(id)); ok {
+		return "integer:" + strconv.Itoa(n)
+	}
 	return "raw:" + string(id)
 }
 func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
@@ -312,7 +317,9 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 			if t.Name == p.Name {
 				args := map[string]any{}
 				if len(p.Arguments) != 0 {
-					if e := json.Unmarshal(p.Arguments, &args); e != nil || args == nil {
+					decoder := json.NewDecoder(bytes.NewReader(p.Arguments))
+					decoder.UseNumber()
+					if e := decoder.Decode(&args); e != nil || args == nil {
 						return nil, errReply(-32602, "arguments must be an object")
 					}
 				}
@@ -379,16 +386,17 @@ func validateArguments(schema, args map[string]any) error {
 				return fmt.Errorf("%s must be a boolean", name)
 			}
 		case "integer":
-			number, ok := value.(float64)
-			if !ok || number != float64(int(number)) {
+			number, ok := exactInteger(value)
+			if !ok {
 				return fmt.Errorf("%s must be an integer", name)
 			}
-			if minimum, ok := field["minimum"].(int); ok && number < float64(minimum) {
+			if minimum, ok := field["minimum"].(int); ok && number < minimum {
 				return fmt.Errorf("%s must be at least %d", name, minimum)
 			}
-			if maximum, ok := field["maximum"].(int); ok && number > float64(maximum) {
+			if maximum, ok := field["maximum"].(int); ok && number > maximum {
 				return fmt.Errorf("%s must be at most %d", name, maximum)
 			}
+			args[name] = number
 		}
 		if values, ok := field["enum"].([]string); ok {
 			matched := false
@@ -404,6 +412,40 @@ func validateArguments(schema, args map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func exactInteger(value any) (int, bool) {
+	switch n := value.(type) {
+	case int:
+		return n, true
+	case json.Number:
+		raw := string(n)
+		if v, err := strconv.Atoi(raw); err == nil {
+			return v, true
+		}
+		// JSON Schema treats 1.0 and 1e0 as integers. Avoid float rounding,
+		// and bound the work before parsing an untrusted exponent.
+		if len(raw) > 128 || !strings.ContainsAny(raw, ".eE") {
+			return 0, false
+		}
+		if i := strings.IndexAny(raw, "eE"); i >= 0 {
+			exponent, err := strconv.Atoi(raw[i+1:])
+			if err != nil || exponent < -128 || exponent > 128 {
+				return 0, false
+			}
+		}
+		r, ok := new(big.Rat).SetString(raw)
+		if !ok || !r.IsInt() || !r.Num().IsInt64() {
+			return 0, false
+		}
+		v := r.Num().Int64()
+		return int(v), int64(int(v)) == v
+	case float64:
+		v := int(n)
+		return v, n == float64(v)
+	default:
+		return 0, false
+	}
 }
 
 func Schema(required []string, fields map[string]any) map[string]any {
@@ -429,22 +471,22 @@ func Positive(name string, args map[string]any, def int, required bool) (int, er
 		}
 		return def, nil
 	}
-	f, ok := v.(float64)
-	if !ok || f <= 0 || f != float64(int(f)) {
+	n, ok := exactInteger(v)
+	if !ok || n <= 0 {
 		return 0, fmt.Errorf("%s должен быть положительным целым числом", name)
 	}
-	return int(f), nil
+	return n, nil
 }
 func NonNegative(name string, args map[string]any, def int) (int, error) {
 	v, ok := args[name]
 	if !ok {
 		return def, nil
 	}
-	f, ok := v.(float64)
-	if !ok || f < 0 || f != float64(int(f)) {
+	n, ok := exactInteger(v)
+	if !ok || n < 0 {
 		return 0, fmt.Errorf("%s должен быть неотрицательным целым числом", name)
 	}
-	return int(f), nil
+	return n, nil
 }
 func String(name string, args map[string]any, required bool) (string, error) {
 	v, ok := args[name]
