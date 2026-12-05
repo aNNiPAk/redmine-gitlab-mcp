@@ -42,15 +42,16 @@ func (s *Service) ProjectJobTrace(ctx context.Context, project, reference string
 	}
 	res := map[string]any{"reference": reference, "project": project, "jobId": id, "view": view,
 		"traceTruncated": truncated, "logMayChange": !terminal}
+	trace := s.redact(string(data))
 	if view == "full" {
-		part, err := Slice(string(data), offset, LogChunk)
+		part, err := Slice(trace, offset, LogChunk)
 		if err != nil {
 			return nil, err
 		}
 		res["offset"], res["totalLength"], res["nextOffset"], res["trace"] = part["offset"], part["totalLength"], part["nextOffset"], part["text"]
 		return res, nil
 	}
-	normalized := traceANSI.ReplaceAllString(strings.ReplaceAll(string(data), "\r\n", "\n"), "")
+	normalized := s.redact(traceANSI.ReplaceAllString(strings.ReplaceAll(trace, "\r\n", "\n"), ""))
 	lines := strings.Split(strings.TrimSuffix(normalized, "\n"), "\n")
 	if normalized == "" {
 		lines = nil

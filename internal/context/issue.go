@@ -114,7 +114,7 @@ func (s *Service) IssueAttachmentPage(ctx context.Context, id, offset int) (any,
 	if e != nil {
 		return nil, e
 	}
-	part, e := Slice(string(data), offset, 64000)
+	part, e := Slice(s.redact(string(data)), offset, 64000)
 	if e != nil {
 		return nil, e
 	}

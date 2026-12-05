@@ -25,6 +25,7 @@ type Server struct {
 	Tools         []Tool
 	Version       string
 	MaxConcurrent int
+	Redact        func(string) string
 }
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -141,6 +142,13 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	active := make(map[string]call)
 	writer := bufio.NewWriter(out)
 	write := func(id json.RawMessage, result, problem any) error {
+		if s.Redact != nil && problem != nil {
+			if p, ok := problem.(map[string]any); ok {
+				if message, ok := p["message"].(string); ok {
+					p["message"] = s.Redact(message)
+				}
+			}
+		}
 		encoded, encErr := json.Marshal(response(id, result, problem))
 		if encErr != nil {
 			return encErr
@@ -319,7 +327,15 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 				result, e := t.Handler(callCtx, args)
 				cancel()
 				if e != nil {
-					return finish(toolErrorResult(e))
+					reply, err := s.redactResult(toolErrorResult(e))
+					if err != nil {
+						return nil, errReply(-32603, "Unable to encode tool error")
+					}
+					return finish(reply.(map[string]any))
+				}
+				result, e = s.redactResult(result)
+				if e != nil {
+					return nil, errReply(-32603, "Unable to encode tool result")
 				}
 				data, e := json.MarshalIndent(result, "", "  ")
 				if e != nil {

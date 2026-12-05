@@ -19,11 +19,14 @@ const MaxCommitRefs = 100
 const MaxDiscussionLinks = 100
 
 type Service struct {
-	API   *api.Service
-	Notes *refs.NoteIndex
+	API    *api.Service
+	Notes  *refs.NoteIndex
+	redact func(string) string
 }
 
-func New(c api.Config) *Service { return &Service{API: api.NewService(c), Notes: refs.NewNoteIndex()} }
+func New(c api.Config) *Service {
+	return &Service{API: api.NewService(c), Notes: refs.NewNoteIndex(), redact: c.Redactor()}
+}
 func (s *Service) mrLocation(ctx context.Context, reference string) (int, string, string, error) {
 	m, e := refs.ParseMRReference(reference, s.API.Cfg.GitlabURL)
 	if e != nil {

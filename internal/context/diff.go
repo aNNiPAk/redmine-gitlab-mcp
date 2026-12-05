@@ -118,7 +118,7 @@ func (s *Service) MRDiffAtHead(ctx context.Context, reference, path string, offs
 	if e := diffCompleteness(result, files, path, reason); e != nil {
 		return nil, e
 	}
-	part, e := Slice(renderDiff(files), offset, DiffChunk)
+	part, e := Slice(s.redact(renderDiff(files)), offset, DiffChunk)
 	if e != nil {
 		return nil, e
 	}
@@ -153,7 +153,7 @@ func (s *Service) CommitDiff(ctx context.Context, sha, project, reference, path,
 	summary := diffSummary(files)
 	var content map[string]any
 	if mode == "full" {
-		content, e = Slice(renderDiff(files), offset, DiffChunk)
+		content, e = Slice(s.redact(renderDiff(files)), offset, DiffChunk)
 		if e != nil {
 			return nil, e
 		}
@@ -221,7 +221,7 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 		return nil, e
 	}
 	if mode == "full" {
-		part, e := Slice(renderDiff(files), offset, DiffChunk)
+		part, e := Slice(s.redact(renderDiff(files)), offset, DiffChunk)
 		if e != nil {
 			return nil, e
 		}

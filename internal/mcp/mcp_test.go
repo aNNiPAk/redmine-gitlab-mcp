@@ -197,3 +197,20 @@ func TestStructuredToolFailureLegacy(t *testing.T) {
 		t.Fatalf("unexpected failure response: %s (%v)", out.String(), err)
 	}
 }
+
+func TestRedactsSecretsInBothToolRepresentations(t *testing.T) {
+	const secret = "secret-quoted\"token"
+	s := Server{Redact: strings.NewReplacer(secret, "[redacted]").Replace, Tools: []Tool{{
+		Name: "test", OutputSchema: map[string]any{"type": "object"},
+		Handler: func(context.Context, map[string]any) (any, error) {
+			return map[string]any{"comments": []string{"sensitive " + secret}}, nil
+		},
+	}}}
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test"}}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "secret-quoted") || strings.Count(out.String(), "[redacted]") != 2 {
+		t.Fatal("redaction failed")
+	}
+}

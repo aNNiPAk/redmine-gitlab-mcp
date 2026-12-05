@@ -1,9 +1,44 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 )
+
+func (s *Server) redactResult(result any) (any, error) {
+	if s.Redact == nil {
+		return result, nil
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	var visit func(any) any
+	visit = func(value any) any {
+		switch v := value.(type) {
+		case string:
+			return s.Redact(v)
+		case map[string]any:
+			for key, item := range v {
+				v[key] = visit(item)
+			}
+		case []any:
+			for i, item := range v {
+				v[i] = visit(item)
+			}
+		}
+		return value
+	}
+	return visit(value), nil
+}
 
 type ToolError struct {
 	Code             string         `json:"code"`

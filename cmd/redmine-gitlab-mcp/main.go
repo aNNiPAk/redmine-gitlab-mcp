@@ -13,6 +13,7 @@ import (
 	projectcontext "redmine-gitlab-mcp/internal/context"
 	"redmine-gitlab-mcp/internal/mcp"
 	"redmine-gitlab-mcp/internal/version"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -38,20 +39,24 @@ func main() {
 		}
 	}
 	service := projectcontext.New(cfg)
+	if stat, err := os.Stat(*configPath); err == nil && runtime.GOOS != "windows" && stat.Mode().Perm()&0077 != 0 {
+		fmt.Fprintln(os.Stderr, "WARNING: configuration permissions allow access by other users")
+	}
+	redact := cfg.Redactor()
 	if *doctor {
 		result, e := service.Doctor(context.Background())
 		if e != nil {
-			fmt.Fprintln(os.Stderr, e)
+			fmt.Fprintln(os.Stderr, redact(e.Error()))
 			os.Exit(1)
 		}
 		b, _ := json.MarshalIndent(result, "", "  ")
-		fmt.Println(string(b))
+		fmt.Println(redact(string(b)))
 		if result["ok"] != true {
 			os.Exit(1)
 		}
 		return
 	}
-	server := &mcp.Server{Version: version.Version, Tools: tools(service), MaxConcurrent: cfg.MaxConcurrentTools}
+	server := &mcp.Server{Version: version.Version, Tools: tools(service), MaxConcurrent: cfg.MaxConcurrentTools, Redact: redact}
 	fmt.Fprintln(os.Stderr, "Redmine GitLab MCP", version.Version, "ready (stdio, read-only)")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

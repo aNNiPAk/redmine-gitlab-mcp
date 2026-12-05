@@ -44,6 +44,12 @@ func LoadConfig(filename string) (Config, error) {
 	if e = json.Unmarshal(b, &c); e != nil {
 		return c, e
 	}
+	if token := os.Getenv("REDMINE_API_KEY"); token != "" {
+		c.RedmineAPIKey = token
+	}
+	if token := os.Getenv("GITLAB_TOKEN"); token != "" {
+		c.GitlabToken = token
+	}
 	if e = c.ArtifactDownloads.Validate(); e != nil {
 		return c, e
 	}
