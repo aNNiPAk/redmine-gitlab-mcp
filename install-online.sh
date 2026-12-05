@@ -286,18 +286,26 @@ main() {
     fi
 
     https_curl() {
-        curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    curl -q --fail --silent --show-error --proto '=https' --proto-redir '=https' \
             --connect-timeout 15 --max-time 180 "$@"
     }
 
-    release_page=$(https_curl --output /dev/null --write-out '%{url_effective}' "$repository/releases/latest")
+    release_headers=$(https_curl --output /dev/null --dump-header - "$repository/releases/latest") ||
+        fail 'Could not resolve the latest GitHub release.'
+    release_page=$(LC_ALL=C awk '
+        tolower($0) ~ /^location:[ \t]*/ {
+            sub(/^[^:]*:[ \t]*/, ""); sub(/\r$/, "")
+            found++; location=$0
+        }
+        END { if (found != 1) exit 1; print location }
+    ' <<<"$release_headers") || fail 'GitHub did not return a unique release redirect.'
     tag=${release_page#"$repository/releases/tag/"}
     [[ $release_page == "$repository/releases/tag/$tag" && $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] ||
         fail 'GitHub did not resolve latest to a supported release tag.'
     release_url=$repository/releases/download/$tag
     printf 'Downloading release %s…\n' "$tag"
-    https_curl --output "$work/$archive_name" "$release_url/$archive_name"
-    https_curl --output "$work/SHA256SUMS" "$release_url/SHA256SUMS"
+    https_curl --location --output "$work/$archive_name" "$release_url/$archive_name"
+    https_curl --location --output "$work/SHA256SUMS" "$release_url/SHA256SUMS"
     expected=$(LC_ALL=C awk -v file="$archive_name" '
         $2 == file || $2 == "*" file {
             found++

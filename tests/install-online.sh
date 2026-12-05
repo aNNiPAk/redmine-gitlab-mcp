@@ -32,7 +32,7 @@ while (($#)); do
     case "$1" in
         --output) destination=$2; shift ;;
         --proto|--proto-redir) [[ $2 == '=https' ]]; shift ;;
-        --connect-timeout|--max-time|--write-out) shift ;;
+        --connect-timeout|--max-time|--dump-header) shift ;;
         https://*) url=$1 ;;
     esac
     shift
@@ -40,7 +40,7 @@ done
 base=https://github.com/aNNiPAk/redmine-gitlab-mcp/releases
 printf '%s\n' "$url" >>"$fixture/requests"
 case "$url" in
-    "$base/latest") printf '%s/tag/%s' "$base" "$fixture_tag" ;;
+    "$base/latest") printf 'HTTP/1.1 302 Found\r\nLocation: %s/tag/%s\r\n\r\n' "$base" "$fixture_tag" ;;
     "$base/download/$fixture_tag/redmine-gitlab-mcp-linux-amd64.tar.gz")
         if [[ $test_mode == http ]]; then exit 22; fi
         if [[ $test_mode == interrupted ]]; then printf 'partial' >"$destination"; exit 18; fi
