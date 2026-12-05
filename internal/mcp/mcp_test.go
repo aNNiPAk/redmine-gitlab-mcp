@@ -132,7 +132,9 @@ func TestJSONRPCStdio(t *testing.T) {
 }
 
 func TestModernMCP2026(t *testing.T) {
-	s := Server{Version: "1.0.0", Tools: []Tool{{Name: "read", Description: "read", Schema: Schema(nil, map[string]any{}), Handler: func(_ context.Context, a map[string]any) (any, error) { return map[string]any{"ok": true}, nil }}}}
+	s := Server{Version: "1.0.0", Tools: []Tool{{Name: "read", Description: "read", Schema: Schema(nil, map[string]any{}),
+		OutputSchema: map[string]any{"type": "object"}, Annotations: map[string]any{"readOnlyHint": true},
+		Handler: func(_ context.Context, a map[string]any) (any, error) { return map[string]any{"ok": true}, nil }}}}
 	meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"copilot","version":"1"}}`
 	requests := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{` + meta + `}}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{` + meta + `}}` + "\n" + `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read","arguments":{},` + meta + `}}` + "\n"
 	var out bytes.Buffer
@@ -161,5 +163,37 @@ func TestModernMCP2026(t *testing.T) {
 	res := list["result"].(map[string]any)
 	if res["cacheScope"] != "private" || res["ttlMs"] != float64(0) {
 		t.Fatal("cache hints required for modern tools/list")
+	}
+	entry := res["tools"].([]any)[0].(map[string]any)
+	if entry["outputSchema"] == nil || entry["annotations"].(map[string]any)["readOnlyHint"] != true {
+		t.Fatal("missing tool metadata")
+	}
+	var call map[string]any
+	_ = json.Unmarshal([]byte(lines[2]), &call)
+	reply := call["result"].(map[string]any)
+	if reply["structuredContent"].(map[string]any)["ok"] != true || reply["content"] == nil {
+		t.Fatal("missing compatible output")
+	}
+}
+
+func TestStructuredToolFailureLegacy(t *testing.T) {
+	s := Server{Tools: []Tool{{Name: "test", Handler: func(context.Context, map[string]any) (any, error) {
+		return nil, &ToolError{Code: "forbidden", Message: "Access denied", SuggestedAction: "Check project access."}
+	}}}}
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test"}}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Result struct {
+			IsError bool
+			Error   ToolError
+			Content []struct{ Text string }
+		}
+		Error any
+	}
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.Error != nil || !r.Result.IsError || r.Result.Error.Code != "forbidden" ||
+		len(r.Result.Content) != 1 || r.Result.Content[0].Text != "Access denied" {
+		t.Fatalf("unexpected failure response: %s (%v)", out.String(), err)
 	}
 }

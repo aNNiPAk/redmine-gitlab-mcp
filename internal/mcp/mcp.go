@@ -16,6 +16,8 @@ import (
 type Tool struct {
 	Name, Description string
 	Schema            map[string]any
+	OutputSchema      map[string]any
+	Annotations       map[string]any
 	Timeout           time.Duration
 	Handler           func(context.Context, map[string]any) (any, error)
 }
@@ -277,7 +279,14 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 	case "tools/list":
 		tools := make([]any, 0, len(s.Tools))
 		for _, t := range s.Tools {
-			tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema})
+			entry := map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema}
+			if t.OutputSchema != nil {
+				entry["outputSchema"] = t.OutputSchema
+			}
+			if t.Annotations != nil {
+				entry["annotations"] = t.Annotations
+			}
+			tools = append(tools, entry)
 		}
 		if modern {
 			return finish(map[string]any{"tools": tools, "ttlMs": 0, "cacheScope": "private"})
@@ -310,13 +319,17 @@ func (s *Server) dispatch(ctx context.Context, r request) (any, any) {
 				result, e := t.Handler(callCtx, args)
 				cancel()
 				if e != nil {
-					return finish(map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": e.Error()}}})
+					return finish(toolErrorResult(e))
 				}
 				data, e := json.MarshalIndent(result, "", "  ")
 				if e != nil {
 					return nil, errReply(-32603, "Unable to encode tool result")
 				}
-				return finish(map[string]any{"content": []any{map[string]any{"type": "text", "text": string(data)}}})
+				reply := map[string]any{"content": []any{map[string]any{"type": "text", "text": string(data)}}}
+				if t.OutputSchema != nil {
+					reply["structuredContent"] = json.RawMessage(data)
+				}
+				return finish(reply)
 			}
 		}
 		return nil, errReply(-32602, "Unknown MCP tool")

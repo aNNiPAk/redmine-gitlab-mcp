@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/url"
@@ -60,9 +61,29 @@ func main() {
 	}
 }
 func tool(name, desc string, required []string, props map[string]any, handler func(context.Context, map[string]any) (any, error)) mcp.Tool {
-	return mcp.Tool{Name: name, Description: desc, Schema: mcp.Schema(required, props), Handler: func(ctx context.Context, args map[string]any) (any, error) {
-		return handler(api.WithBudget(ctx, 64, 64<<20), args)
-	}}
+	readOnly := name != "download_job_artifact"
+	return mcp.Tool{Name: name, Description: desc, Schema: mcp.Schema(required, props),
+		OutputSchema: outputSchema(name),
+		Annotations:  map[string]any{"readOnlyHint": readOnly, "destructiveHint": false, "idempotentHint": readOnly, "openWorldHint": true},
+		Handler: func(ctx context.Context, args map[string]any) (any, error) {
+			result, err := handler(api.WithBudget(ctx, 64, 64<<20), args)
+			if errors.Is(err, api.ErrBudgetExceeded) {
+				return nil, &mcp.ToolError{Code: "budget_exceeded", Message: err.Error(), Partial: true, IncompleteReason: "budget_exceeded", SuggestedAction: "Narrow the request or retrieve one page at a time."}
+			}
+			var remote *api.HTTPError
+			if errors.As(err, &remote) {
+				code := "upstream_error"
+				action := "Check remote service availability."
+				switch remote.Status {
+				case 401, 403:
+					code, action = "forbidden", "Check credentials and access to the project or issue."
+				case 404:
+					code, action = "not_found_or_inaccessible", "Verify the identifier and your access to it."
+				}
+				return nil, &mcp.ToolError{Code: code, Message: fmt.Sprintf("Remote API request failed (HTTP status %d)", remote.Status), Retryable: remote.Retryable, SuggestedAction: action, Details: map[string]any{"status": remote.Status}}
+			}
+			return result, err
+		}}
 }
 func sField(desc string) any { return mcp.Field("string", desc) }
 func bField(desc string) any { return mcp.Field("boolean", desc) }
@@ -332,7 +353,16 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		project, _ := stringField("project", a, false)
 		id, _ := positive("jobId", a, 0, true)
 		path, _ := stringField("artifactPath", a, false)
-		return s.DownloadArtifact(ctx, project, id, path)
+		result, err := s.DownloadArtifact(ctx, project, id, path)
+		if err != nil {
+			return nil, err
+		}
+		details := api.Map(result)
+		if status := api.Str(details["status"]); status != "downloaded" {
+			action := "Check the job ID, artifact path and download configuration."
+			return nil, &mcp.ToolError{Code: status, Message: "Artifact download: " + status, Retryable: status == "download_failed", Partial: status == "budget_exceeded", SuggestedAction: action, Details: details}
+		}
+		return result, nil
 	})
 	download.Timeout = s.API.Cfg.ArtifactDownloads.Timeout()
 	return append(t, download)
