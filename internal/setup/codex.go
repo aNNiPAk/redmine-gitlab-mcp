@@ -136,6 +136,8 @@ func (m manager) manual(t target) {
 	data, _ := json.MarshalIndent(map[string]any{key: map[string]any{serverName: entry}}, "", "  ")
 	if t.id == "opencode" {
 		fmt.Fprintln(m.out, "opencode: manual example for v1; for v2 put the same server under mcp.servers.")
+	} else if t.id == "vscode-local" {
+		fmt.Fprintln(m.out, "vscode-local: manual registration in the project's .vscode/mcp.json (project scope)")
 	} else {
 		fmt.Fprintf(m.out, "%s: manual registration\n", t.id)
 	}

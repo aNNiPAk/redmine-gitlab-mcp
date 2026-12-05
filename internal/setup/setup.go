@@ -25,9 +25,35 @@ type manager struct {
 }
 
 type target struct {
-	id         string
+	harness
 	executable string
 	config     string
+}
+
+// harness describes an agent harness that can run its main generation on a
+// local or self-hosted LLM (#5). Cloud-only harnesses are deliberately absent.
+type harness struct {
+	id       string
+	command  string // executable on PATH; empty when no single command identifies it
+	priority string
+	local    string // documented way to use a local or self-hosted model
+}
+
+var harnesses = []harness{
+	{id: "codex", command: "codex", priority: "P0", local: "--oss with Ollama or LM Studio, or a local model provider"},
+	{id: "opencode", command: "opencode", priority: "P0", local: "Ollama, LM Studio, vLLM or an OpenAI-compatible local endpoint"},
+	{id: "pi", command: "pi", priority: "P0", local: "custom providers for Ollama, LM Studio, vLLM and compatible servers"},
+	{id: "zed", command: "zed", priority: "P1", local: "Ollama and other self-hosted models"},
+	{id: "copilot", command: "copilot", priority: "P1", local: "BYOK or a local model such as Ollama, vLLM, Foundry Local or LM Studio"},
+	{id: "vscode-local", command: "code", priority: "P1", local: "VS Code Chat with BYOK or a local model in a supported version and agent mode"},
+}
+
+func supportedIDs() string {
+	ids := make([]string, 0, len(harnesses))
+	for _, h := range harnesses {
+		ids = append(ids, h.id)
+	}
+	return strings.Join(ids, ", ")
 }
 
 func Run(ctx context.Context, args []string, binary, config string, in io.Reader, out, stderr io.Writer) error {
@@ -70,6 +96,7 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 		for _, t := range targets {
 			m.describe(t)
 		}
+		m.localModelNotice()
 		return nil
 	}
 	selection := *clients
@@ -83,6 +110,7 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 		for _, t := range targets {
 			m.describe(t)
 		}
+		m.localModelNotice()
 		fmt.Fprint(out, "Client IDs (comma-separated, or manual): ")
 		line, _ := m.in.ReadString('\n')
 		selection = strings.TrimSpace(line)
@@ -148,6 +176,9 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 			changes = append(changes, pending{t, state})
 		}
 	}
+	if len(changes) > 0 && *remove == "" {
+		m.localModelNotice()
+	}
 	if len(changes) > 0 && !*dry {
 		if !*yes {
 			fmt.Fprint(out, "Apply these changes? [y/N]: ")
@@ -186,28 +217,32 @@ func discover() ([]target, error) {
 		}
 		return filepath.Join(append([]string{home}, fallback...)...)
 	}
-	candidate := func(id, command, config string) target {
-		path, err := exec.LookPath(command)
-		if err != nil || !filepath.IsAbs(path) {
-			path = ""
+	candidate := func(id, config string) target {
+		var spec harness
+		for _, h := range harnesses {
+			if h.id == id {
+				spec = h
+				break
+			}
+		}
+		path := ""
+		if found, err := exec.LookPath(spec.command); err == nil && filepath.IsAbs(found) {
+			path = found
 		}
 		if id == "codex" && runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
 			path = ""
 		}
-		return target{id, path, config}
+		return target{harness: spec, executable: path, config: config}
 	}
 	xdg := settings("XDG_CONFIG_HOME", ".config")
 	return []target{
-		candidate("codex", "codex", filepath.Join(settings("CODEX_HOME", ".codex"), "config.toml")),
-		candidate("claude-code", "claude", filepath.Join(home, ".claude.json")),
-		candidate("gemini", "gemini", filepath.Join(home, ".gemini", "settings.json")),
-		candidate("opencode", "opencode", filepath.Join(xdg, "opencode", "opencode.json")),
-		candidate("pi", "pi", filepath.Join(settings("PI_CODING_AGENT_DIR", ".pi", "agent"), "mcp.json")),
-		candidate("copilot", "copilot", filepath.Join(settings("COPILOT_HOME", ".copilot"), "mcp-config.json")),
-		candidate("vscode-local", "code", ""),
-		candidate("cursor", "cursor", ""),
-		candidate("zed", "zed", filepath.Join(xdg, "zed", "settings.json")),
-		{id: "manual"},
+		candidate("codex", filepath.Join(settings("CODEX_HOME", ".codex"), "config.toml")),
+		candidate("opencode", filepath.Join(xdg, "opencode", "opencode.json")),
+		candidate("pi", filepath.Join(settings("PI_CODING_AGENT_DIR", ".pi", "agent"), "mcp.json")),
+		candidate("zed", filepath.Join(xdg, "zed", "settings.json")),
+		candidate("copilot", filepath.Join(settings("COPILOT_HOME", ".copilot"), "mcp-config.json")),
+		candidate("vscode-local", ""),
+		{harness: harness{id: "manual"}},
 	}, nil
 }
 
@@ -236,13 +271,23 @@ func selectTargets(targets []target, selection string, detected bool) ([]target,
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("unknown client %q", id)
+			return nil, fmt.Errorf("unknown client %q; only harnesses that run local or self-hosted models are supported: %s", id, supportedIDs())
 		}
 	}
 	return selected, nil
 }
 
+// localModelNotice keeps the limits of discovery explicit: a detected harness
+// does not prove that its main generation stays on a local model.
+func (m manager) localModelNotice() {
+	fmt.Fprintf(m.out, "Local model route not verified: setup registers the MCP server only and does not check or change which model a harness uses.\n")
+}
+
 func (m manager) describe(t target) {
+	if t.id == "manual" {
+		fmt.Fprintln(m.out, "manual: registration values for a harness that is not detected or not listed")
+		return
+	}
 	status := "manual"
 	if t.id == "codex" && filepath.IsAbs(t.config) {
 		state, err := loadSnapshot(t.config)
@@ -261,5 +306,10 @@ func (m manager) describe(t target) {
 	if executable == "" {
 		executable = "not found on PATH"
 	}
-	fmt.Fprintf(m.out, "%s: %s; executable: %q; configuration candidate: %q\n", t.id, status, executable, t.config)
+	candidatePath := t.config
+	if t.id == "vscode-local" {
+		candidatePath = "<project>/.vscode/mcp.json"
+	}
+	fmt.Fprintf(m.out, "%s: %s; executable: %q; configuration candidate: %q; local model priority %s (%s)\n",
+		t.id, status, executable, candidatePath, t.priority, t.local)
 }

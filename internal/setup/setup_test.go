@@ -132,7 +132,7 @@ func runSetup(t *testing.T, binary, config string, input string, args ...string)
 func TestCodexSetupLifecycle(t *testing.T) {
 	binary, config, path := setupFixture(t)
 	out, err := runSetup(t, binary, config, "", "--list-clients")
-	if err != nil || !strings.Contains(out, pathEscaped(path)) || !strings.Contains(out, "vscode-local") {
+	if err != nil || !strings.Contains(out, pathEscaped(path)) || !strings.Contains(out, "vscode-local") || !strings.Contains(out, "ocal model route not verified") {
 		t.Fatalf("discovery: %v, %s", err, out)
 	}
 	out, err = runSetup(t, binary, config, "", "--client", "codex,zed", "--dry-run")
@@ -163,6 +163,38 @@ func TestCodexSetupLifecycle(t *testing.T) {
 }
 
 func pathEscaped(path string) string { return fmt.Sprintf("%q", path) }
+
+func TestSetupOffersOnlyLocalModelHarnesses(t *testing.T) {
+	binary, config, path := setupFixture(t)
+	out, err := runSetup(t, binary, config, "", "--list-clients")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"codex", "opencode", "pi", "zed", "copilot", "vscode-local"} {
+		if !strings.Contains(out, id+": ") {
+			t.Errorf("local-model harness %q is not listed", id)
+		}
+	}
+	for _, id := range []string{"claude-code", "gemini", "cursor"} {
+		if strings.Contains(out, id+": ") {
+			t.Errorf("cloud-only harness %q must not be offered", id)
+		}
+		out, err := runSetup(t, binary, config, "", "--client", "codex,"+id, "--dry-run")
+		if err == nil || !strings.Contains(err.Error(), "unknown client") || !strings.Contains(err.Error(), "local or self-hosted models") {
+			t.Errorf("%s was accepted as a setup target: %v, %s", id, err, out)
+		}
+		if strings.Contains(out, "codex: add") {
+			t.Errorf("an unsupported selection still planned other clients: %s", out)
+		}
+	}
+	out, err = runSetup(t, binary, config, "", "--client", "pi,copilot,vscode-local", "--dry-run")
+	if err != nil || !strings.Contains(out, `"mcpServers"`) || !strings.Contains(out, ".vscode/mcp.json") {
+		t.Fatalf("manual registration for file targets: %v, %s", err, out)
+	}
+	if _, statErr := os.Stat(filepath.Dir(path)); !os.IsNotExist(statErr) {
+		t.Fatal("listing and planning changed the filesystem")
+	}
+}
 
 func TestSetupPreservesOriginalOnFailure(t *testing.T) {
 	for _, mode := range []string{"rewrite", "old-version", "cli-failure"} {
