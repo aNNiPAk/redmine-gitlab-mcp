@@ -124,6 +124,9 @@ jobs:
           cd dist
           tar -czf redmine-gitlab-mcp-linux-amd64.tar.gz -C package redmine-gitlab-mcp README.md
           sha256sum redmine-gitlab-mcp-linux-amd64.tar.gz > SHA256SUMS
+      - name: Test the packaged Linux release with the installer
+        shell: bash
+        run: bash tests/install-online.sh dist "v$(./dist/package/redmine-gitlab-mcp --version)"
       - uses: actions/upload-artifact@v4
         with:
           name: redmine-gitlab-mcp-linux-amd64

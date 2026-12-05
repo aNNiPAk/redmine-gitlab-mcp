@@ -28,12 +28,19 @@ try {
             [IO.File]::WriteAllText($OutFile, "$hash  redmine-gitlab-mcp-windows-amd64.zip`n$linuxHash  redmine-gitlab-mcp-linux-amd64.tar.gz`n")
         } else { throw "Unexpected URL: $Uri" }
     }
-    & (Join-Path $PSScriptRoot '../install-online.ps1')
+    function Invoke-RestMethod {
+        param($Uri)
+        if ($Uri -ne 'https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.ps1') {
+            throw "Unexpected bootstrap URL: $Uri"
+        }
+        [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../install-online.ps1'))
+    }
+    irm https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.ps1 | iex
     if (-not (Test-Path -LiteralPath $env:REDMINE_GITLAB_MCP_TEST_MARKER)) { throw 'Installer was not executed.' }
     Remove-Item -LiteralPath $env:REDMINE_GITLAB_MCP_TEST_MARKER
     $env:REDMINE_GITLAB_MCP_TEST_BAD_HASH = '1'
     $rejected = $false
-    try { & (Join-Path $PSScriptRoot '../install-online.ps1') }
+    try { irm https://raw.githubusercontent.com/aNNiPAk/redmine-gitlab-mcp/main/install-online.ps1 | iex }
     catch { if ($_.Exception.Message -match 'checksum does not match') { $rejected = $true } else { throw } }
     if (-not $rejected -or (Test-Path -LiteralPath $env:REDMINE_GITLAB_MCP_TEST_MARKER)) { throw 'Invalid checksum was not rejected before execution.' }
     Write-Host 'Online installer tests passed.'

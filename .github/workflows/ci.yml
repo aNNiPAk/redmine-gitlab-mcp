@@ -23,6 +23,7 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go test -race ./...
+      - run: bash tests/install-online.sh
       - name: Fuzz parsers
         run: |
           go test ./internal/refs -run '^$' -fuzz '^FuzzParseMRReference$' -fuzztime 5s
@@ -37,3 +38,24 @@ jobs:
         run: |
           go build -trimpath -ldflags='-s -w' -o dist/redmine-gitlab-mcp ./cmd/redmine-gitlab-mcp
           ./dist/redmine-gitlab-mcp --version
+  installer-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test bootstrap in Windows PowerShell
+        shell: powershell
+        run: .\tests\install-online.ps1
+      - name: Test bootstrap in PowerShell 7
+        shell: pwsh
+        run: .\tests\install-online.ps1
+      - name: Check client registration and updates
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -o dist/redmine-gitlab-mcp.exe ./cmd/redmine-gitlab-mcp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/install.ps1 -Binary dist/redmine-gitlab-mcp.exe
