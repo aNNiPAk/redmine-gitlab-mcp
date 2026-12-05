@@ -37,7 +37,18 @@ $config = [ordered]@{
 if ($gitlabProjects.Count) { $config.gitlabProjects = $gitlabProjects }
 
 $destination = Join-Path $PSScriptRoot 'config.local.json'
-$config | ConvertTo-Json -Depth 4 | Set-Content -Path $destination -Encoding UTF8
+if (-not (Test-Path -LiteralPath $destination)) {
+    New-Item -ItemType File -Path $destination | Out-Null
+}
+$fileAcl = New-Object System.Security.AccessControl.FileSecurity
+$fileAcl.SetAccessRuleProtection($true, $false)
+$currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+foreach ($sid in @($currentSid, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow')
+    $fileAcl.AddAccessRule($rule)
+}
+[System.IO.File]::SetAccessControl($destination, $fileAcl)
+$config | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $destination -Encoding UTF8
 if ($Staging) { Write-Host 'Configuration prepared.' }
 else { Write-Host "Configuration created: $destination" }
 Write-Host 'File contains plaintext secrets: do not commit it or share it.'

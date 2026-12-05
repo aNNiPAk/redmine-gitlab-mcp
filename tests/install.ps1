@@ -28,6 +28,12 @@ try {
         if ($case.Version) { $argsList += @('-OpenCodeVersion', $case.Version) }
         & powershell.exe @argsList
         if ($LASTEXITCODE -ne 0) { throw "Installer failed for $($case.Client)" }
+        $installedConfig = Join-Path $env:LOCALAPPDATA 'Programs/redmine-gitlab-mcp/config.local.json'
+        $acl = [IO.File]::GetAccessControl($installedConfig)
+        $expectedSids = @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18')
+        $unexpected = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.IsInherited -or $_.IdentityReference.Value -notin $expectedSids })
+        if (-not $acl.AreAccessRulesProtected -or $unexpected.Count -ne 0) { throw 'Installed secrets ACL is not restricted' }
         $actual = Get-Content -Raw -LiteralPath $case.Path | ConvertFrom-Json
         if ($actual.keep -ne 'https://example.test' -or $actual.other.Count -ne 2) { throw 'Existing settings lost' }
         $entry = $actual.($case.Key).'redmine-gitlab-mcp'

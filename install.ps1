@@ -110,6 +110,16 @@ $oldExists = Test-Path -LiteralPath $installDir
 $installed = $false; $clientWriteAttempted = $false
 $utf8 = New-Object System.Text.UTF8Encoding $false
 try {
+    # Protect the staging directory before placing credentials in it. The ACL
+    # stays protected when the directory is moved into its final location.
+    $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $stageAcl = New-Object System.Security.AccessControl.DirectorySecurity
+    $stageAcl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @($currentSid, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $stageAcl.AddAccessRule($rule)
+    }
+    [System.IO.Directory]::SetAccessControl($stage, $stageAcl)
     Copy-Item -LiteralPath $binary -Destination (Join-Path $stage 'redmine-gitlab-mcp.exe')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'configure.ps1') -Destination (Join-Path $stage 'configure.ps1')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $stage 'README.md')
@@ -122,10 +132,19 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $stage 'configure.ps1') -Staging
         if ($LASTEXITCODE -ne 0) { throw 'Configuration was not created.' }
     }
-    $cfg = Get-Content -LiteralPath (Join-Path $stage 'config.local.json') -Encoding UTF8 -Raw | ConvertFrom-Json
-    foreach ($field in @('redmineUrl', 'redmineApiKey', 'gitlabUrl', 'gitlabToken', 'gitlabProject')) {
+    $stageConfig = Join-Path $stage 'config.local.json'
+    $fileAcl = New-Object System.Security.AccessControl.FileSecurity
+    $fileAcl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @($currentSid, [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+        $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+    }
+    [System.IO.File]::SetAccessControl($stageConfig, $fileAcl)
+    $cfg = Get-Content -LiteralPath $stageConfig -Encoding UTF8 -Raw | ConvertFrom-Json
+    foreach ($field in @('redmineUrl', 'gitlabUrl', 'gitlabProject')) {
         if (-not $cfg.$field) { throw "Configuration field is missing: $field" }
     }
+    if (-not ($cfg.redmineApiKey -or $env:REDMINE_API_KEY)) { throw 'Set redmineApiKey or REDMINE_API_KEY.' }
+    if (-not ($cfg.gitlabToken -or $env:GITLAB_TOKEN)) { throw 'Set gitlabToken or GITLAB_TOKEN.' }
     & (Join-Path $stage 'redmine-gitlab-mcp.exe') --version | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Executable failed to start.' }
     if ($oldExists) { Move-Item -LiteralPath $installDir -Destination $backup }
