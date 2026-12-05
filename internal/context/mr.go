@@ -89,7 +89,16 @@ func (s *Service) MergeRequest(ctx context.Context, reference, mode string, disc
 	res["project"] = project
 	res["iid"] = iid
 	res["mode"] = mode
-	res["partial"] = len(errors) > 0
+	reason := ""
+	switch {
+	case len(errors) > 0:
+		reason = "api_error"
+	case api.Bool(changes["overflow"]):
+		reason = "server_truncated"
+	case discussions.Next != 0 || commits.Next != 0 || discussionPage > 1 || commitsPage > 1:
+		reason = "paginated"
+	}
+	setCompleteness(res, reason)
 	res["errors"] = errors
 	res["available"] = map[string]bool{"discussions": de == nil, "changes": ce == nil, "commits": ke == nil, "pipeline": pe == nil}
 	res["overflow"] = changes["overflow"]
@@ -233,6 +242,13 @@ func (s *Service) Review(ctx context.Context, reference string, offset, limit in
 		"commitReferences": commitReferences, "totalCommitReferences": totalCommits, "commitReferencesTruncated": totalCommits > len(commitReferences),
 		"scanComplete": complete, "partial": !complete || len(errors) > 0, "errors": errors, "unresolvedCount": nil, "resolvedCount": nil,
 		"offset": offset, "nextOffset": next, "includeResolved": includeResolved, "items": resultItems}
+	reason := ""
+	if len(errors) > 0 {
+		reason = "api_error"
+	} else if !complete {
+		reason = "scan_limit"
+	}
+	setCompleteness(res, reason)
 	if complete {
 		res["unresolvedCount"] = len(unresolved)
 		res["resolvedCount"] = len(resolved)

@@ -67,6 +67,11 @@ func nullableInt(n int) any {
 	}
 	return n
 }
+func setCompleteness(result map[string]any, reason string) {
+	result["complete"] = reason == ""
+	result["partial"] = reason != ""
+	result["incompleteReason"] = nilIfEmpty(reason)
+}
 func errMap(section string, e error) api.Failure { return api.Failed(section, e) }
 func doc(ctx context.Context, client *api.Client, rel string, fresh bool) (map[string]any, error) {
 	obj, _, e := client.JSON(ctx, rel, fresh)

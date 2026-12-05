@@ -187,6 +187,40 @@ func TestAttachmentPages(t *testing.T) {
 	}
 }
 
+func TestIncompleteDiffAndSearch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/projects/42/merge_requests/9/changes":
+			fmt.Fprint(w, `{"overflow":true,"changes":[]}`)
+		case "/api/v4/projects/42/repository/compare":
+			fmt.Fprint(w, `{"compare_timeout":true}`)
+		case "/issues/7.json":
+			fmt.Fprint(w, `{"issue":{}}`)
+		case "/api/v4/projects/42/search":
+			p := r.URL.Query().Get("page")
+			w.Header().Set("X-Next-Page", fmt.Sprint(1+int(p[0]-'0')))
+			fmt.Fprint(w, "[]")
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	s := New(api.Config{GitlabURL: server.URL, RedmineURL: server.URL, GitlabProject: "42"})
+	ctx := context.Background()
+	diff, err := s.MRDiff(ctx, "!9", "missing.txt", 0)
+	if err != nil || api.Map(diff)["status"] != "unknown_incomplete" || api.Map(diff)["incompleteReason"] != "server_truncated" {
+		t.Fatalf("overflow: %v, %v", diff, err)
+	}
+	diff, err = s.Compare(ctx, "1234567", "7654321", "", "", "missing.txt", true, "summary", 0, false)
+	if err != nil || api.Map(diff)["status"] != "unknown_incomplete" || api.Map(diff)["incompleteReason"] != "compare_timeout" {
+		t.Fatalf("timeout: %v, %v", diff, err)
+	}
+	search, err := s.FindRelated(ctx, 7, "", false)
+	if err != nil || api.Map(search)["searchComplete"] != false || api.Map(search)["incompleteReason"] != "scan_limit" {
+		t.Fatalf("search: %v, %v", search, err)
+	}
+}
+
 func TestPartialOn403(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -25,10 +25,35 @@ func selectedDiff(files any, path string) ([]map[string]any, error) {
 			selected = append(selected, f)
 		}
 	}
-	if path != "" && len(selected) == 0 {
-		return nil, fmt.Errorf("файл не найден в diff: %s", path)
-	}
 	return selected, nil
+}
+func diffReason(files []map[string]any, overflow, timeout bool) string {
+	switch {
+	case timeout:
+		return "compare_timeout"
+	case overflow:
+		return "server_truncated"
+	}
+	for _, file := range files {
+		if api.Bool(file["collapsed"]) || api.Bool(file["too_large"]) {
+			return "server_truncated"
+		}
+		if api.Str(file["diff"]) == "" {
+			return "diff_unavailable"
+		}
+	}
+	return ""
+}
+
+func diffCompleteness(result map[string]any, files []map[string]any, path, reason string) error {
+	setCompleteness(result, reason)
+	if path != "" && len(files) == 0 {
+		if reason == "" {
+			return fmt.Errorf("файл не найден в diff: %s", path)
+		}
+		result["status"] = "unknown_incomplete"
+	}
+	return nil
 }
 func diffSummary(files []map[string]any) []any {
 	list := []any{}
@@ -58,18 +83,29 @@ func (s *Service) MRDiff(ctx context.Context, reference, path string, offset int
 		return nil, e
 	}
 	rawFiles := data["changes"]
+	reason := ""
 	if rawFiles == nil {
 		rawFiles = []any{}
+		reason = "missing_changes"
 	}
 	files, e := selectedDiff(rawFiles, path)
 	if e != nil {
+		return nil, e
+	}
+	overflow := api.Bool(data["overflow"])
+	if reason == "" || overflow {
+		reason = diffReason(files, overflow, false)
+	}
+	result := map[string]any{"reference": reference, "project": project, "iid": iid, "path": nilIfEmpty(path), "overflow": overflow, "note": "При серверном усечении diff используйте локальный Git и SHA коммитов"}
+	if e := diffCompleteness(result, files, path, reason); e != nil {
 		return nil, e
 	}
 	part, e := Slice(renderDiff(files), offset, DiffChunk)
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"reference": reference, "project": project, "iid": iid, "path": nilIfEmpty(path), "offset": part["offset"], "totalLength": part["totalLength"], "nextOffset": part["nextOffset"], "diff": part["text"], "overflow": api.Bool(data["overflow"]), "note": "При серверном усечении diff используйте локальный Git и SHA коммитов"}, nil
+	result["offset"], result["totalLength"], result["nextOffset"], result["diff"] = part["offset"], part["totalLength"], part["nextOffset"], part["text"]
+	return result, nil
 }
 func nilIfEmpty(s string) any {
 	if s == "" {
@@ -106,6 +142,13 @@ func (s *Service) CommitDiff(ctx context.Context, sha, project, reference, path,
 	}
 	errors := failures(me)
 	res := map[string]any{"sha": sha, "project": id, "reference": nilIfEmpty(reference), "mode": mode, "path": nilIfEmpty(path), "title": meta["title"], "message": meta["message"], "committed_date": meta["committed_date"], "partial": len(errors) > 0, "errors": errors, "changed_files_count": len(summary), "changed_files": summary[:min(len(summary), 200)], "filesPreviewTruncated": len(summary) > 200, "note": "GitLab 11.11.3 может ограничивать diff на сервере; отсутствие файла не доказывает, что его не меняли"}
+	reason := diffReason(files, false, false)
+	if path != "" && len(files) == 0 {
+		reason = "diff_completeness_unknown"
+	} else if reason == "" && me != nil {
+		reason = "api_error"
+	}
+	_ = diffCompleteness(res, files, path, reason)
 	if content != nil {
 		res["offset"] = content["offset"]
 		res["totalLength"] = content["totalLength"]
@@ -132,7 +175,13 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 	if e != nil {
 		return nil, e
 	}
-	files, e := selectedDiff(data["diffs"], path)
+	rawFiles := data["diffs"]
+	timedOut := api.Bool(data["compare_timeout"])
+	overflow := api.Bool(data["overflow"])
+	if rawFiles == nil && (timedOut || overflow) {
+		rawFiles = []any{}
+	}
+	files, e := selectedDiff(rawFiles, path)
 	if e != nil {
 		return nil, e
 	}
@@ -150,6 +199,9 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 		latest = commitSummary(c)
 	}
 	res := map[string]any{"from": from, "to": to, "project": id, "reference": nilIfEmpty(reference), "straight": straight, "mode": mode, "path": nilIfEmpty(path), "compare_timeout": api.Bool(data["compare_timeout"]), "compare_same_ref": api.Bool(data["compare_same_ref"]), "latest_commit": latest, "commits_count": len(commits), "commits": preview, "commitsPreviewTruncated": len(commits) > 50, "changed_files_count": len(summary), "changed_files": summary[:min(len(summary), 200)], "filesPreviewTruncated": len(summary) > 200, "note": "compare_timeout и ограничения сервера GitLab могут делать diff неполным"}
+	if e := diffCompleteness(res, files, path, diffReason(files, overflow, timedOut)); e != nil {
+		return nil, e
+	}
 	if mode == "full" {
 		part, e := Slice(renderDiff(files), offset, DiffChunk)
 		if e != nil {

@@ -85,7 +85,15 @@ func (s *Service) FindRelated(ctx context.Context, issueID int, project string, 
 			complete = false
 		}
 	}
-	return map[string]any{"issueId": issueID, "searchedProjects": projects, "directReferences": direct, "matches": found, "partial": !complete || len(errors) > 0, "searchComplete": complete && len(errors) == 0, "errors": errors, "note": "Совпадения поиска не доказывают связь. Список может быть неполным из-за индексации GitLab и ограничения поиска."}, nil
+	result := map[string]any{"issueId": issueID, "searchedProjects": projects, "directReferences": direct, "matches": found, "searchComplete": complete && len(errors) == 0, "errors": errors, "note": "Совпадения поиска не доказывают связь. Список может быть неполным из-за индексации GitLab и ограничения поиска."}
+	reason := ""
+	if len(errors) > 0 {
+		reason = "api_error"
+	} else if !complete {
+		reason = "scan_limit"
+	}
+	setCompleteness(result, reason)
+	return result, nil
 }
 func apiDirect(base, text string) []string { return refs.DirectMRURLs(text, base) }
 func intFrom(v any) int                    { return refs.Int(v) }
