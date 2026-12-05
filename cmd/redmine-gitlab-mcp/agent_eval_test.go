@@ -145,6 +145,11 @@ func replayScenario(t *testing.T, sample agentScenario, sdk bool) {
 		if value == nil {
 			if meta, ok := reply.Result["_meta"].(map[string]any); ok {
 				if details, exists := meta["io.redmine-gitlab-mcp/error"]; exists {
+					if sdk {
+						if _, duplicated := reply.Result["error"]; duplicated {
+							t.Fatal("SDK duplicated application error details outside _meta")
+						}
+					}
 					reply.Result["error"] = details
 				}
 			}
