@@ -279,8 +279,8 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.Compare(ctx, from, to, project, ref, path, straight, mode, offset, r)
 	}))
-	t = append(t, tool("get_pipeline_jobs", "List jobs for a GitLab pipeline ID", []string{"reference", "pipelineId"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "pipelineId": nField(1, "Pipeline numeric ID"), "page": nField(1, "Page default 1")}, func(ctx context.Context, a map[string]any) (any, error) {
-		ref, e := stringField("reference", a, true)
+	t = append(t, tool("get_pipeline_jobs", "List jobs for a GitLab pipeline ID", []string{"pipelineId"}, map[string]any{"project": sField("Project ID, path or alias"), "reference": sField("MR reference instead of project"), "pipelineId": nField(1, "Pipeline numeric ID"), "page": nField(1, "Page default 1"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+		ref, e := stringField("reference", a, false)
 		if e != nil {
 			return nil, e
 		}
@@ -292,10 +292,12 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		if e != nil {
 			return nil, e
 		}
-		return s.PipelineJobs(ctx, ref, id, p)
+		project, _ := stringField("project", a, false)
+		refresh, _ := boolField("refresh", a, false)
+		return s.ProjectPipelineJobs(ctx, project, ref, id, p, refresh)
 	}))
-	t = append(t, tool("get_job_trace", "Read GitLab CI job log 16000 characters per call (max 16 MiB)", []string{"reference", "jobId"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "jobId": nField(1, "CI job numeric ID"), "offset": nField(0, "Trace chunk offset")}, func(ctx context.Context, a map[string]any) (any, error) {
-		ref, e := stringField("reference", a, true)
+	t = append(t, tool("get_job_trace", "Read a CI log. Use errors, summary or tail for compact output.", []string{"jobId"}, map[string]any{"project": sField("Project ID, path or alias"), "reference": sField("MR reference instead of project"), "jobId": nField(1, "CI job numeric ID"), "offset": nField(0, "Unicode code point offset for full view"), "view": map[string]any{"type": "string", "enum": []string{"full", "tail", "errors", "summary"}, "default": "full"}, "refresh": bField("Bypass trace cache")}, func(ctx context.Context, a map[string]any) (any, error) {
+		ref, e := stringField("reference", a, false)
 		if e != nil {
 			return nil, e
 		}
@@ -307,7 +309,13 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		if e != nil {
 			return nil, e
 		}
-		return s.JobTrace(ctx, ref, id, offset)
+		project, _ := stringField("project", a, false)
+		refresh, _ := boolField("refresh", a, false)
+		view, _ := stringField("view", a, false)
+		if view == "" {
+			view = "full"
+		}
+		return s.ProjectJobTrace(ctx, project, ref, id, offset, view, refresh)
 	}))
 	return append(t, pipelineTools(s)...)
 }

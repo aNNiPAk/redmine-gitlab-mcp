@@ -5,10 +5,69 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"redmine-gitlab-mcp/internal/api"
 )
+
+func TestProjectJobTraceViews(t *testing.T) {
+	var traceReads atomic.Int32
+	trace := strings.Repeat("normal\r\n", 220) + "before\r\n\x1b[31mERROR: сбой\x1b[0m\r\nafter\r\nERROR: сбой\r\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/projects/42/jobs/22":
+			fmt.Fprint(w, `{"id":22,"status":"failed"}`)
+		case "/api/v4/projects/42/jobs/22/trace":
+			traceReads.Add(1)
+			fmt.Fprint(w, trace)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	s := New(api.Config{GitlabURL: server.URL, GitlabProject: "42"})
+	ctx := context.Background()
+	for _, mode := range []string{"full", "tail", "errors", "summary"} {
+		data, err := s.ProjectJobTrace(ctx, "42", "", 22, 0, mode, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := api.Map(data)
+		switch mode {
+		case "full":
+			if res["trace"] != trace {
+				t.Fatal("full trace changed original text")
+			}
+		case "tail":
+			lines := strings.Split(api.Str(res["trace"]), "\n")
+			if len(lines) != 200 || lines[199] != "ERROR: сбой" {
+				t.Fatal("unexpected tail")
+			}
+		case "errors":
+			if res["trace"] != "before\nERROR: сбой\nafter\nERROR: сбой" {
+				t.Fatalf("unexpected error context: %q", res["trace"])
+			}
+		case "summary":
+			if res["trace"] != nil || res["matchingLines"] != 2 || res["logMayChange"] != false {
+				t.Fatalf("unexpected summary: %v", res)
+			}
+		}
+	}
+	if traceReads.Load() != 1 {
+		t.Fatal("terminal trace was fetched more than once")
+	}
+	if _, err := s.ProjectJobTrace(ctx, "42", "", 22, 0, "tail", true); err != nil || traceReads.Load() != 2 {
+		t.Fatalf("refresh failed: %v", err)
+	}
+	if _, err := s.ProjectJobTrace(ctx, "42", "!1", 22, 0, "tail", false); err == nil {
+		t.Fatal("accepted both project and reference")
+	}
+	if _, err := s.ProjectJobTrace(ctx, "43", "", 22, 0, "tail", false); err == nil {
+		t.Fatal("accepted inaccessible trace")
+	}
+}
 
 func TestProjectPipelineQueries(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

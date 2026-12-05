@@ -215,11 +215,15 @@ func (s *Service) Compare(ctx context.Context, from, to, project, reference, pat
 	return res, nil
 }
 func (s *Service) PipelineJobs(ctx context.Context, reference string, pipelineID, page int) (any, error) {
-	_, project, _, e := s.mrLocation(ctx, reference)
+	return s.ProjectPipelineJobs(ctx, "", reference, pipelineID, page, false)
+}
+
+func (s *Service) ProjectPipelineJobs(ctx context.Context, project, reference string, pipelineID, page int, refresh bool) (any, error) {
+	project, e := s.mrProject(ctx, project, reference)
 	if e != nil {
 		return nil, e
 	}
-	p, e := s.API.GLPage(ctx, fmt.Sprintf("api/v4/projects/%s/pipelines/%d/jobs", project, pipelineID), page, 50, false)
+	p, e := s.API.GLPage(ctx, fmt.Sprintf("api/v4/projects/%s/pipelines/%d/jobs", project, pipelineID), page, 50, refresh)
 	if e != nil {
 		return nil, e
 	}
@@ -230,17 +234,5 @@ func (s *Service) PipelineJobs(ctx context.Context, reference string, pipelineID
 	return map[string]any{"reference": reference, "project": project, "pipelineId": pipelineID, "page": page, "nextPage": nullableInt(p.Next), "jobs": jobs}, nil
 }
 func (s *Service) JobTrace(ctx context.Context, reference string, jobID, offset int) (any, error) {
-	_, project, _, e := s.mrLocation(ctx, reference)
-	if e != nil {
-		return nil, e
-	}
-	data, e := s.API.Gitlab.Bytes(ctx, fmt.Sprintf("api/v4/projects/%s/jobs/%d/trace", project, jobID), 16*1024*1024)
-	if e != nil {
-		return nil, e
-	}
-	part, e := Slice(string(data), offset, LogChunk)
-	if e != nil {
-		return nil, e
-	}
-	return map[string]any{"reference": reference, "jobId": jobID, "offset": part["offset"], "totalLength": part["totalLength"], "nextOffset": part["nextOffset"], "trace": part["text"]}, nil
+	return s.ProjectJobTrace(ctx, "", reference, jobID, offset, "full", false)
 }

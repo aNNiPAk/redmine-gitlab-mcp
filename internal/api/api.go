@@ -199,6 +199,10 @@ func retryWait(h string, attempt int) time.Duration {
 	return time.Duration(250*(1<<attempt)+rand.Intn(101)) * time.Millisecond
 }
 func (c *Client) Get(ctx context.Context, u *url.URL, limit int) ([]byte, http.Header, error) {
+	return c.get(ctx, u, limit, false)
+}
+
+func (c *Client) get(ctx context.Context, u *url.URL, limit int, allowPrefix bool) ([]byte, http.Header, error) {
 	safe := u.Scheme + "://" + u.Host + u.EscapedPath()
 	for attempt := 0; attempt < 3; attempt++ {
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -239,7 +243,7 @@ func (c *Client) Get(ctx context.Context, u *url.URL, limit int) ([]byte, http.H
 			}
 			return nil, nil, &HTTPError{Status: resp.StatusCode, URLPath: safe, Retryable: r}
 		}
-		if resp.ContentLength > int64(limit) {
+		if !allowPrefix && resp.ContentLength > int64(limit) {
 			resp.Body.Close()
 			return nil, nil, fmt.Errorf("ответ превышает лимит %d байт (%s)", limit, safe)
 		}
@@ -248,7 +252,7 @@ func (c *Client) Get(ctx context.Context, u *url.URL, limit int) ([]byte, http.H
 		if e != nil {
 			return nil, nil, e
 		}
-		if len(body) > limit {
+		if !allowPrefix && len(body) > limit {
 			return nil, nil, fmt.Errorf("ответ превышает лимит %d байт (%s)", limit, safe)
 		}
 		return body, resp.Header, nil
@@ -280,6 +284,26 @@ func (c *Client) JSON(ctx context.Context, rel string, fresh bool) (any, http.He
 func (c *Client) Bytes(ctx context.Context, rel string, limit int) ([]byte, error) {
 	b, _, e := c.Get(ctx, c.URL(rel), limit)
 	return b, e
+}
+func (c *Client) BytesPrefix(ctx context.Context, rel string, limit int, cacheable, fresh bool) ([]byte, bool, error) {
+	u := c.URL(rel)
+	key := "prefix:" + strconv.Itoa(limit) + ":" + u.String()
+	var body []byte
+	var cached bool
+	if cacheable && !fresh {
+		body, _, cached = c.Cache.Get(key)
+	}
+	if !cached {
+		var err error
+		body, _, err = c.get(ctx, u, limit, true)
+		if err != nil {
+			return nil, false, err
+		}
+		if cacheable {
+			c.Cache.Put(key, body, nil)
+		}
+	}
+	return body[:min(len(body), limit)], len(body) > limit, nil
 }
 func (c *Client) ExternalBytes(ctx context.Context, u *url.URL, limit int) ([]byte, error) {
 	b, _, e := c.Get(ctx, u, limit)
