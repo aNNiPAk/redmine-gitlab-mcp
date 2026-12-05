@@ -132,8 +132,7 @@ func (s *Service) DownloadArtifactVerified(ctx context.Context, project string, 
 		return failed("too_large")
 	}
 	dir := filepath.Clean(cfg.RootDir)
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil || resolved != dir {
+	if !artifactDirectoryAllowed(dir) {
 		return failed("download_failed")
 	}
 	root, err := os.OpenRoot(dir)
@@ -213,4 +212,18 @@ func (s *Service) DownloadArtifactVerified(ctx context.Context, project string, 
 		return result, nil
 	}
 	return failed("download_failed")
+}
+
+func artifactDirectoryAllowed(dir string) bool {
+	// Windows can expand an 8.3 name or change casing when resolving a
+	// directory. Check filesystem entries instead of comparing spellings.
+	for current := dir; ; current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
+		if err != nil || !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return false
+		}
+		if filepath.Dir(current) == current {
+			return true
+		}
+	}
 }
