@@ -12,12 +12,26 @@ import (
 	"redmine-gitlab-mcp/internal/api"
 	projectcontext "redmine-gitlab-mcp/internal/context"
 	"redmine-gitlab-mcp/internal/mcp"
+	"redmine-gitlab-mcp/internal/setup"
 	"redmine-gitlab-mcp/internal/version"
 	"strings"
 	"syscall"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "setup" {
+		binary, err := os.Executable()
+		if err == nil {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			err = setup.Run(ctx, os.Args[2:], binary, api.DefaultConfigPath(), os.Stdin, os.Stdout, os.Stderr)
+			stop()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	configPath := flag.String("config", api.DefaultConfigPath(), "Path to config.local.json")
 	doctor := flag.Bool("doctor", false, "Check Redmine and GitLab API connectivity")
 	ver := flag.Bool("version", false, "Print version")
