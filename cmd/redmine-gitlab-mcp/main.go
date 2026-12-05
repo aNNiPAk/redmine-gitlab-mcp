@@ -108,12 +108,16 @@ func tools(s *projectcontext.Service) []mcp.Tool {
 		}
 		return s.Issue(ctx, id, mode, offset, limit, refresh)
 	}))
-	t = append(t, tool("get_issue_attachment", "Read text attachment from Redmine up to 512 KiB", []string{"id"}, map[string]any{"id": nField("Attachment numeric ID")}, func(ctx context.Context, a map[string]any) (any, error) {
+	t = append(t, tool("get_issue_attachment", "Read text attachment from Redmine up to 512 KiB", []string{"id"}, map[string]any{"id": nField("Attachment numeric ID"), "offset": nField("Offset in Unicode code points, default 0. Continue with nextOffset.")}, func(ctx context.Context, a map[string]any) (any, error) {
 		id, e := positive("id", a, 0, true)
 		if e != nil {
 			return nil, e
 		}
-		return s.IssueAttachment(ctx, id)
+		offset, e := nonNegative("offset", a, 0)
+		if e != nil {
+			return nil, e
+		}
+		return s.IssueAttachmentPage(ctx, id, offset)
 	}))
 	t = append(t, tool("get_merge_request", "Read MR !9999, theme!9999 or GitLab MR URL, summary/full; partial=true on noncritical API failure", []string{"reference"}, map[string]any{"reference": sField("!9999, theme!9999 or GitLab MR URL"), "mode": sField("summary or full"), "discussionPage": nField("Discussion page default 1"), "commitsPage": nField("Commits page default 1"), "refresh": bField("Bypass cache")}, func(ctx context.Context, a map[string]any) (any, error) {
 		ref, e := stringField("reference", a, true)

@@ -77,6 +77,10 @@ func (s *Service) Issue(ctx context.Context, id int, mode string, journalOffset,
 var attachmentExt = regexp.MustCompile(`(?i)\.(txt|md|json|xml|csv|tsv|yml|yaml|js|ts|pas|pp|sql|diff|patch|log|ini|cfg)$`)
 
 func (s *Service) IssueAttachment(ctx context.Context, id int) (any, error) {
+	return s.IssueAttachmentPage(ctx, id, 0)
+}
+
+func (s *Service) IssueAttachmentPage(ctx context.Context, id, offset int) (any, error) {
 	if id <= 0 {
 		return nil, fmt.Errorf("неверный attachment ID")
 	}
@@ -110,12 +114,14 @@ func (s *Service) IssueAttachment(ctx context.Context, id int) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	part, e := Slice(string(data), 0, 64000)
+	part, e := Slice(string(data), offset, 64000)
 	if e != nil {
 		return nil, e
 	}
 	result["readable"] = true
-	result["text"] = part["text"]
+	for key, value := range part {
+		result[key] = value
+	}
 	result["truncated"] = part["nextOffset"] != nil
 	return result, nil
 }

@@ -136,6 +136,57 @@ func TestEndToEndTools(t *testing.T) {
 		t.Fatalf("doctor did not pass %#v", doctor)
 	}
 }
+func TestAttachmentPages(t *testing.T) {
+	long := strings.Repeat("я😊", 32001)
+	for _, body := range []string{long, ""} {
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/attachments/5.json":
+				fmt.Fprintf(w, `{"attachment":{"filename":"data.txt","content_url":%q}}`, server.URL+"/attachments/download/5/data.txt")
+			case "/attachments/download/5/data.txt":
+				fmt.Fprint(w, body)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(server.Close)
+		s := New(api.Config{RedmineURL: server.URL})
+		var joined strings.Builder
+		offset := 0
+		total := len([]rune(body))
+		for {
+			res, err := s.IssueAttachmentPage(context.Background(), 5, offset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := api.Map(res)
+			end := min(offset+64000, total)
+			if page["offset"] != offset || page["totalLength"] != total ||
+				page["truncated"] != (end < total) || len([]rune(api.Str(page["text"]))) != end-offset {
+				t.Fatalf("invalid page at %d", offset)
+			}
+			joined.WriteString(api.Str(page["text"]))
+			if end == total {
+				if page["nextOffset"] != nil {
+					t.Fatal("unexpected continuation")
+				}
+				break
+			}
+			if page["nextOffset"] != end {
+				t.Fatalf("invalid nextOffset: %v", page["nextOffset"])
+			}
+			offset = end
+		}
+		if joined.String() != body {
+			t.Fatal("attachment did not round-trip")
+		}
+		if _, err := s.IssueAttachmentPage(context.Background(), 5, total+1); err == nil {
+			t.Fatal("accepted out-of-range offset")
+		}
+	}
+}
+
 func TestPartialOn403(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
