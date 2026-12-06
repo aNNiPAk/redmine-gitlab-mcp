@@ -1,4 +1,4 @@
 // Package version holds the version reported by the server and diagnostics.
 package version
 
-const Version = "1.1.1"
+const Version = "1.2.0"
