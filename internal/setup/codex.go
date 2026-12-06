@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,32 +21,18 @@ const configLimit = 1024 * 1024
 const testedCodexVersion = "codex-cli 0.172.0"
 
 type snapshot struct {
-	data  []byte
-	info  os.FileInfo
-	entry any
+	data     []byte
+	info     os.FileInfo
+	entry    any
+	informal bool // comments or trailing commas were tolerated while parsing
 }
 
 func loadSnapshot(path string) (snapshot, error) {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return snapshot{}, nil
+	state, err := readConfigFile(path)
+	if err != nil || state.info == nil {
+		return state, err
 	}
-	if err != nil || !info.Mode().IsRegular() {
-		return snapshot{}, fmt.Errorf("configuration must be a readable regular file")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return snapshot{}, fmt.Errorf("could not open configuration")
-	}
-	defer file.Close()
-	actual, err := file.Stat()
-	if err != nil || !os.SameFile(info, actual) {
-		return snapshot{}, fmt.Errorf("configuration changed while opening it")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, configLimit+1))
-	if err != nil || len(data) > configLimit {
-		return snapshot{}, fmt.Errorf("could not read configuration within its size limit")
-	}
+	data := state.data
 	var document map[string]any
 	if err := toml.Unmarshal(data, &document); err != nil {
 		return snapshot{}, fmt.Errorf("configuration is not valid TOML")
@@ -60,7 +45,7 @@ func loadSnapshot(path string) (snapshot, error) {
 		}
 		entry = entries[serverName]
 	}
-	return snapshot{data: data, info: info, entry: entry}, nil
+	return snapshot{data: data, info: state.info, entry: entry}, nil
 }
 
 func (m manager) argv() []string {
@@ -122,25 +107,26 @@ func (m manager) manual(t target) {
 		fmt.Fprintf(m.out, "[mcp_servers.%s]\ncommand = %s\nargs = %s\n", serverName, command, parameters)
 		return
 	}
-	var entry any = map[string]any{"command": args[0], "args": args[1:]}
-	key := "mcpServers"
+	var document map[string]any
+	location := t.config
+	note := ""
 	switch t.id {
-	case "zed":
-		key = "context_servers"
-	case "vscode-local":
-		key = "servers"
 	case "opencode":
-		key = "mcp"
-		entry = map[string]any{"type": "local", "command": args}
+		// OpenCode 2 stores servers below mcp.servers.
+		document = map[string]any{"mcp": map[string]any{"servers": map[string]any{serverName: map[string]any{"type": "local", "command": args}}}}
+		note = "v2 layout; for v1 put the same entry directly under mcp\n"
+	default:
+		key := "mcpServers"
+		if t.id == "zed" {
+			key = "context_servers"
+		} else if t.id == "vscode-local" {
+			key = "servers"
+			location = "<project>/.vscode/mcp.json (project scope)"
+		}
+		document = map[string]any{key: map[string]any{serverName: map[string]any{"command": args[0], "args": args[1:]}}}
 	}
-	data, _ := json.MarshalIndent(map[string]any{key: map[string]any{serverName: entry}}, "", "  ")
-	if t.id == "opencode" {
-		fmt.Fprintln(m.out, "opencode: manual example for v1; for v2 put the same server under mcp.servers.")
-	} else if t.id == "vscode-local" {
-		fmt.Fprintln(m.out, "vscode-local: manual registration in the project's .vscode/mcp.json (project scope)")
-	} else {
-		fmt.Fprintf(m.out, "%s: manual registration\n", t.id)
-	}
+	data, _ := json.MarshalIndent(document, "", "  ")
+	fmt.Fprintf(m.out, "%s: manual registration in %q\n%s", t.id, location, note)
 	fmt.Fprintln(m.out, string(data))
 }
 
@@ -190,7 +176,7 @@ func (m manager) applyCodex(ctx context.Context, t target, before snapshot, remo
 	if !sameNeighborValues(before.data, after.data) {
 		return fmt.Errorf("Codex would change other settings; original file preserved")
 	}
-	return publishSnapshot(t.config, before, after.data)
+	return publishSnapshot(t.config, before, after.data, loadSnapshot)
 }
 
 func codexCommand(ctx context.Context, executable, staging string, args ...string) ([]byte, error) {

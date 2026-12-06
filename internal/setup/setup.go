@@ -28,6 +28,7 @@ type target struct {
 	harness
 	executable string
 	config     string
+	note       string // why setup cannot change this registration automatically
 }
 
 // harness describes an agent harness that can run its main generation on a
@@ -111,7 +112,7 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 			m.describe(t)
 		}
 		m.localModelNotice()
-		fmt.Fprint(out, "Client IDs (comma-separated, or manual): ")
+		fmt.Fprint(out, "Client IDs (comma-separated): ")
 		line, _ := m.in.ReadString('\n')
 		selection = strings.TrimSpace(line)
 		if selection == "" {
@@ -139,7 +140,10 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 	var changes []pending
 	var failed bool
 	for _, t := range chosen {
-		if t.id != "codex" || t.executable == "" || !filepath.IsAbs(t.config) {
+		if !automated(t, *remove != "") {
+			if t.note != "" {
+				fmt.Fprintf(out, "%s: %s\n", t.id, t.note)
+			}
 			if *remove != "" {
 				fmt.Fprintf(out, "%s: manual removal required\n", t.id)
 				failed = true
@@ -148,13 +152,16 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 			}
 			continue
 		}
-		state, err := loadSnapshot(t.config)
+		state, err := loadFor(t.id, t.config)
 		if err != nil {
 			fmt.Fprintf(out, "%s: manual setup required (%s)\n", t.id, err)
+			if *remove == "" {
+				m.manual(t)
+			}
 			failed = true
 			continue
 		}
-		match, exists := m.owned(state.entry)
+		match, exists := m.ownedFor(t.id, state.entry)
 		switch {
 		case exists && !match:
 			fmt.Fprintf(out, "%s: registration conflicts with the expected local binary; inspect it manually\n", t.id)
@@ -189,7 +196,7 @@ func Run(ctx context.Context, args []string, binary, config string, in io.Reader
 			}
 		}
 		for _, item := range changes {
-			if err := m.applyCodex(ctx, item.target, item.config, *remove != ""); err != nil {
+			if err := m.applyFor(ctx, item.target.id, item.target, item.config, *remove != ""); err != nil {
 				fmt.Fprintf(out, "%s: %s\n", item.target.id, err)
 				if *remove == "" {
 					m.manual(item.target)
@@ -235,15 +242,73 @@ func discover() ([]target, error) {
 		return target{harness: spec, executable: path, config: config}
 	}
 	xdg := settings("XDG_CONFIG_HOME", ".config")
+	opencodeConfig, opencodeNote := opencodeConfiguration(xdg)
+	zed := candidate("zed", filepath.Join(xdg, "zed", "settings.json"))
 	return []target{
 		candidate("codex", filepath.Join(settings("CODEX_HOME", ".codex"), "config.toml")),
-		candidate("opencode", filepath.Join(xdg, "opencode", "opencode.json")),
+		func() target {
+			t := candidate("opencode", opencodeConfig)
+			t.note = opencodeNote
+			return t
+		}(),
 		candidate("pi", filepath.Join(settings("PI_CODING_AGENT_DIR", ".pi", "agent"), "mcp.json")),
-		candidate("zed", filepath.Join(xdg, "zed", "settings.json")),
+		zed,
 		candidate("copilot", filepath.Join(settings("COPILOT_HOME", ".copilot"), "mcp-config.json")),
 		candidate("vscode-local", ""),
-		{harness: harness{id: "manual"}},
 	}, nil
+}
+
+// opencodeConfiguration names the file the OpenCode 2.4.5 CLI writes: the
+// JSONC file when only it exists. Two files leave the effective settings
+// unclear, so setup asks for manual registration.
+func opencodeConfiguration(xdg string) (config, note string) {
+	base := filepath.Join(xdg, "opencode")
+	_, jsonErr := os.Lstat(filepath.Join(base, "opencode.json"))
+	_, jsoncErr := os.Lstat(filepath.Join(base, "opencode.jsonc"))
+	switch {
+	case jsonErr == nil && jsoncErr == nil:
+		return "", "opencode.json and opencode.jsonc both exist; remove one before setup"
+	case jsoncErr == nil:
+		return filepath.Join(base, "opencode.jsonc"), ""
+	default:
+		return filepath.Join(base, "opencode.json"), ""
+	}
+}
+
+// automated reports whether setup changes the registration of a target itself.
+func automated(t target, remove bool) bool {
+	if !filepath.IsAbs(t.config) {
+		return false
+	}
+	switch t.id {
+	case "codex", "pi":
+		return t.executable != ""
+	case "opencode":
+		// Removal edits the managed member and needs no harness command.
+		return remove || t.executable != ""
+	}
+	return false
+}
+
+func loadFor(id, path string) (snapshot, error) {
+	if id == "codex" {
+		return loadSnapshot(path)
+	}
+	return jsonAdapters[id].load(path)
+}
+
+func (m manager) ownedFor(id string, entry any) (matches, exists bool) {
+	if id == "codex" {
+		return m.owned(entry)
+	}
+	return jsonAdapters[id].owned(m, entry)
+}
+
+func (m manager) applyFor(ctx context.Context, id string, t target, before snapshot, remove bool) error {
+	if id == "codex" {
+		return m.applyCodex(ctx, t, before, remove)
+	}
+	return jsonAdapters[id].apply(ctx, m, t, before, remove)
 }
 
 func selectTargets(targets []target, selection string, detected bool) ([]target, error) {
@@ -284,22 +349,23 @@ func (m manager) localModelNotice() {
 }
 
 func (m manager) describe(t target) {
-	if t.id == "manual" {
-		fmt.Fprintln(m.out, "manual: registration values for a harness that is not detected or not listed")
-		return
-	}
 	status := "manual"
-	if t.id == "codex" && filepath.IsAbs(t.config) {
-		state, err := loadSnapshot(t.config)
-		switch match, exists := m.owned(state.entry); {
-		case err != nil:
-			status = "unreadable or ambiguous configuration"
-		case match:
-			status = "registered"
-		case exists:
-			status = "conflicting registration"
-		default:
-			status = "registration absent"
+	if _, managed := jsonAdapters[t.id]; managed || t.id == "codex" {
+		status = "automatic setup unavailable"
+		if t.note != "" {
+			status = t.note
+		} else if filepath.IsAbs(t.config) {
+			state, err := loadFor(t.id, t.config)
+			switch match, exists := m.ownedFor(t.id, state.entry); {
+			case err != nil:
+				status = "unreadable or ambiguous configuration"
+			case match:
+				status = "registered"
+			case exists:
+				status = "conflicting registration"
+			default:
+				status = "registration absent"
+			}
 		}
 	}
 	executable := t.executable

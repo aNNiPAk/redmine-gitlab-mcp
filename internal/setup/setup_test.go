@@ -3,6 +3,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -15,20 +16,129 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv("SETUP_FIXTURE_CODEX") != "" && len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "--version":
-			if os.Getenv("SETUP_FIXTURE_CODEX") == "old-version" {
-				fmt.Println("codex-cli 0.1.0")
-			} else {
-				fmt.Println(testedCodexVersion)
+	// The same test binary plays the Codex, Pi and OpenCode CLIs when it is
+	// copied under their names.
+	if len(os.Args) > 1 {
+		var mode, version, outdated string
+		var run func([]string) int
+		switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
+		case "codex":
+			mode, version, outdated, run = os.Getenv("SETUP_FIXTURE_CODEX"), testedCodexVersion, "codex-cli 0.1.0", fakeCodex
+		case "pi":
+			mode, version, outdated, run = os.Getenv("SETUP_FIXTURE_PI"), testedPiVersion, "0.0.1-fixture", fakePi
+		case "opencode":
+			mode, version, outdated, run = os.Getenv("SETUP_FIXTURE_OPENCODE"), testedOpenCodeVersion, "0.0.1-fixture", fakeOpenCode
+		}
+		if mode != "" {
+			switch os.Args[1] {
+			case "--version":
+				if mode == "old-version" {
+					fmt.Println(outdated)
+				} else {
+					fmt.Println(version)
+				}
+				os.Exit(0)
+			case "mcp":
+				os.Exit(run(os.Args[2:]))
 			}
-			os.Exit(0)
-		case "mcp":
-			os.Exit(fakeCodex(os.Args[2:]))
 		}
 	}
 	os.Exit(m.Run())
+}
+
+func fixtureRejects(mode, home, marker string) int {
+	if os.Getenv("REDMINE_API_KEY") != "" || os.Getenv("GITLAB_TOKEN") != "" {
+		return 41
+	}
+	if mode == "cli-failure" {
+		fmt.Println("fixture-output-must-not-leak")
+		return 42
+	}
+	if !strings.Contains(filepath.ToSlash(home), marker) {
+		return 48 // the harness home was not isolated
+	}
+	return 0
+}
+
+// fakePi rewrites the whole document like the real CLI and keeps other values.
+func fakePi(args []string) int {
+	home := os.Getenv("PI_CODING_AGENT_DIR")
+	if code := fixtureRejects(os.Getenv("SETUP_FIXTURE_PI"), home, "redmine-gitlab-mcp-pi-"); code != 0 {
+		return code
+	}
+	path := filepath.Join(home, "mcp.json")
+	if len(args) < 2 || args[1] != serverName {
+		return 43
+	}
+	document := map[string]any{}
+	if existing, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(existing, &document) != nil {
+			return 45
+		}
+	}
+	servers, _ := document["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+		document["mcpServers"] = servers
+	}
+	if args[0] == "remove" {
+		if _, ok := servers[serverName]; !ok {
+			return 46
+		}
+		delete(servers, serverName)
+	} else {
+		if len(args) != 6 || args[0] != "add" || args[2] != "--" || args[4] != "--config" {
+			return 44
+		}
+		servers[serverName] = map[string]any{"command": args[3], "args": args[4:]}
+	}
+	if os.Getenv("SETUP_FIXTURE_PI") == "rewrite" {
+		document["otherTop"] = map[string]any{"a": 2}
+	}
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return 46
+	}
+	return fixtureWrite(path, data)
+}
+
+// fakeOpenCode inserts its entry like the real CLI and keeps every other
+// byte. The real 2.4.5 CLI has no remove command, so neither has the fixture.
+func fakeOpenCode(args []string) int {
+	home := os.Getenv("XDG_CONFIG_HOME")
+	if code := fixtureRejects(os.Getenv("SETUP_FIXTURE_OPENCODE"), home, "redmine-gitlab-mcp-opencode-"); code != 0 {
+		return code
+	}
+	if args[0] != "add" {
+		return 49 // setup must never call list or another subcommand
+	}
+	path := filepath.Join(home, "opencode", "opencode.json")
+	if _, err := os.Stat(path + "c"); err == nil {
+		path += "c"
+	}
+	existing, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return 45
+	}
+	if len(args) != 7 || args[1] != "--global" || args[2] != serverName || args[3] != "--" || args[5] != "--config" {
+		return 44
+	}
+	entry, _ := json.Marshal(map[string]any{"type": "local", "command": args[4:]})
+	if os.Getenv("SETUP_FIXTURE_OPENCODE") == "rewrite" {
+		existing = bytes.Replace(existing, []byte(`"otherTop": {"a": 1}`), []byte(`"otherTop": {"a": 2}`), 1)
+	}
+	text := string(existing)
+	if index := strings.Index(text, `"servers": {`); index >= 0 && strings.Contains(text[:index], `"mcp"`) {
+		index += len(`"servers": {`)
+		return fixtureWrite(path, []byte(text[:index]+`"`+serverName+`":`+string(entry)+","+text[index:]))
+	}
+	close := strings.LastIndexByte(text, '}')
+	head := strings.TrimRight(text[:close], " \t\r\n,")
+	separator := ","
+	if strings.HasSuffix(strings.TrimRight(text[:close], " \t\r\n"), "{") {
+		separator = "" // the document was empty
+	}
+	return fixtureWrite(path, []byte(head+separator+`"mcp":{"servers":{"`+serverName+`":`+string(entry)+`}}`+text[close:]))
 }
 
 func fakeCodex(args []string) int {
@@ -89,6 +199,9 @@ func setupFixture(t *testing.T) (binary, serverConfig, codexConfig string) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "настройки клиента"))
 	t.Setenv("COPILOT_HOME", filepath.Join(root, "copilot global"))
 	t.Setenv("SETUP_FIXTURE_CODEX", "ok")
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi agent"))
+	t.Setenv("SETUP_FIXTURE_PI", "ok")
+	t.Setenv("SETUP_FIXTURE_OPENCODE", "ok")
 	t.Setenv("REDMINE_API_KEY", "fixture-redmine-secret")
 	t.Setenv("GITLAB_TOKEN", "fixture-gitlab-secret")
 	t.Setenv("PATH", root)
@@ -105,14 +218,19 @@ func setupFixture(t *testing.T) (binary, serverConfig, codexConfig string) {
 		t.Fatal(err)
 	}
 	defer sourceFile.Close()
-	destination, err := os.OpenFile(filepath.Join(root, "codex"+ext), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, copyErr := io.Copy(destination, sourceFile)
-	closeErr := destination.Close()
-	if copyErr != nil || closeErr != nil {
-		t.Fatalf("create fixture: %v, %v", copyErr, closeErr)
+	for _, name := range []string{"codex", "pi", "opencode"} {
+		destination, err := os.OpenFile(filepath.Join(root, name+ext), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sourceFile.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		_, copyErr := io.Copy(destination, sourceFile)
+		closeErr := destination.Close()
+		if copyErr != nil || closeErr != nil {
+			t.Fatalf("create fixture: %v, %v", copyErr, closeErr)
+		}
 	}
 	return filepath.Join(root, "локальный сервер"+ext), filepath.Join(root, "config.local.json"), filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")
 }
@@ -175,9 +293,9 @@ func TestSetupOffersOnlyLocalModelHarnesses(t *testing.T) {
 			t.Errorf("local-model harness %q is not listed", id)
 		}
 	}
-	for _, id := range []string{"claude-code", "gemini", "cursor"} {
+	for _, id := range []string{"claude-code", "gemini", "cursor", "manual"} {
 		if strings.Contains(out, id+": ") {
-			t.Errorf("cloud-only harness %q must not be offered", id)
+			t.Errorf("unsupported target %q must not be offered", id)
 		}
 		out, err := runSetup(t, binary, config, "", "--client", "codex,"+id, "--dry-run")
 		if err == nil || !strings.Contains(err.Error(), "unknown client") || !strings.Contains(err.Error(), "local or self-hosted models") {
@@ -266,7 +384,7 @@ func TestPublishRefusesStalePlan(t *testing.T) {
 	if err := os.WriteFile(path, changed, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishSnapshot(path, before, []byte("model='wrong'\n")); err == nil {
+	if err := publishSnapshot(path, before, []byte("model='wrong'\n"), loadSnapshot); err == nil {
 		t.Fatal("stale plan was accepted")
 	}
 	after, err := os.ReadFile(path)
